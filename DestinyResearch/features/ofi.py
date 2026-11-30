@@ -18,7 +18,7 @@ from DestinyResearch.features.ofi import compute_ofi_bucketed, align_ofi_midpric
 
 # Load one day MBP-1 (RTH)
 cols = ["ts_recv", "bid_px_00", "ask_px_00", "bid_sz_00", "ask_sz_00"]
-tbl = dr.get_mbp1_front_rth("ES", "2025-10-10", columns=cols)
+tbl = dr.read("mbp1", "ESZ25", date="2025-10-10", window="us", columns=cols)
 
 # Compute OFI bucketed at 1s intervals
 ofi_df = compute_ofi_bucketed(tbl, window_seconds=1)
@@ -76,7 +76,7 @@ def compute_ofi_events(table: pa.Table) -> pa.Table:
             bid_sz_00 : uint32 (size in contracts)
             ask_sz_00 : uint32 (size in contracts)
         
-        Typically the output of dr.get_mbp1_front_rth() with minimal columns.
+        Typically the output of dr.read("mbp1", ...) with minimal columns.
         No additional filtering is applied here — caller controls the time scope.
     
     Returns
@@ -106,7 +106,7 @@ def compute_ofi_events(table: pa.Table) -> pa.Table:
     >>> from DestinyResearch.features.ofi import compute_ofi_events
     >>> 
     >>> cols = ["ts_recv", "bid_px_00", "ask_px_00", "bid_sz_00", "ask_sz_00"]
-    >>> tbl = dr.get_mbp1_front_rth("ES", "2025-10-10", columns=cols)
+    >>> tbl = dr.read("mbp1", "ESZ25", date="2025-10-10", window="us", columns=cols)
     >>> ofi_tbl = compute_ofi_events(tbl)
     >>> 
     >>> # Inspect OFI around a specific timestamp
@@ -232,7 +232,7 @@ def compute_ofi_bucketed(
     >>> from DestinyResearch.features.ofi import compute_ofi_bucketed
     >>> 
     >>> cols = ["ts_recv", "bid_px_00", "ask_px_00", "bid_sz_00", "ask_sz_00"]
-    >>> tbl = dr.get_mbp1_front_rth("ES", "2025-10-10", columns=cols)
+    >>> tbl = dr.read("mbp1", "ESZ25", date="2025-10-10", window="us", columns=cols)
     >>> 
     >>> # 1s OFI buckets (baseline)
     >>> ofi_1s = compute_ofi_bucketed(tbl, window_seconds=1)

@@ -135,10 +135,30 @@ def read(
 
     Parameters
     ----------
-    dataset, contract, date, start, end, start_ns, end_ns, window, columns,
-    batch_size, data_root
-        Same scope, projection and clock semantics as scan(); see help(scan).
-        date/start/end are physical file dates, not trading dates.
+    dataset : {"mbo", "mbp1"}
+        Implemented data product (see datasets()).
+    contract : str
+        Explicit canonical contract; no automatic roll or front selection.
+    date : str or datetime.date, optional
+        Select exactly one physical file date, not an exchange trading date.
+    start, end : str or datetime.date, optional
+        Inclusive range of physical partition dates. Only existing files are
+        selected; absent partitions are not assumed to be exchange closures.
+    start_ns, end_ns : int, optional
+        Absolute UTC receive-clock bounds, both required if either is set.
+        When no partition dates are supplied, search all available files for
+        this contract. Filtering is half-open and uses integer nanoseconds.
+    window : str, optional
+        Union of named Research windows for the selected physical dates. Requires
+        date or start/end. It filters the chosen files only; it is not a request
+        for complete exchange trading-date coverage.
+    columns : sequence of str, optional
+        Projection; None reads all columns. The clock may be filtered even
+        when it is not projected.
+    batch_size : int, default 100000
+        Maximum rows per Arrow batch; not an absolute memory limit.
+    data_root : str or pathlib.Path, optional
+        Override the configured data root.
 
     Returns
     -------
