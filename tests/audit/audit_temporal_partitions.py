@@ -44,6 +44,7 @@ _SCHEMA = pa.schema([
         ("missing_groups", pa.int64()), ("invalid_groups", pa.int64()),
         ("null_count", pa.int64()), ("min_utc_day_offset", pa.int32()),
         ("max_utc_day_offset", pa.int32()), ("overlap_prior", pa.bool_()),
+        ("overlap_partition_date", pa.string()), ("chronology_conflict", pa.bool_()),
         ("prior_max_partition_date", pa.string()),
     )],
 ])
@@ -208,6 +209,7 @@ def annotate(rows: list[dict]) -> dict:
         for clock in CLOCKS:
             previous_max = previous_date = None
             previous_unknown = False
+            known_envelopes = []
             for r in group:
                 status = r.get(f"{clock}_status") if r["status"] == "ok" else None
                 if status == "empty":
@@ -216,13 +218,29 @@ def annotate(rows: list[dict]) -> dict:
                     previous_unknown = True
                     continue
                 lo, hi = r[f"{clock}_min_ns"], r[f"{clock}_max_ns"]
-                if previous_max is not None and lo <= previous_max:
-                    r[f"{clock}_overlap_prior"] = True
+                # A reversed but disjoint envelope is a chronology conflict,
+                # not an actual envelope intersection. Compare inclusive extrema.
+                conflict = previous_max is not None and lo <= previous_max
+                if conflict:
+                    r[f"{clock}_chronology_conflict"] = True
                     r[f"{clock}_prior_max_partition_date"] = previous_date
                 elif not previous_unknown:
+                    r[f"{clock}_chronology_conflict"] = False
+
+                if conflict:
+                    match = next((label for old_lo, old_hi, label in reversed(known_envelopes)
+                                  if lo <= old_hi and old_lo <= hi), None)
+                    if match is not None:
+                        r[f"{clock}_overlap_prior"] = True
+                        r[f"{clock}_overlap_partition_date"] = match
+                    elif not previous_unknown:
+                        r[f"{clock}_overlap_prior"] = False
+                elif not previous_unknown:
                     r[f"{clock}_overlap_prior"] = False
-                # A known overlap is conclusive as an envelope intersection
-                # candidate; unknown earlier bounds prevent a negative claim.
+
+                # The fast path is linear for chronological files. Only
+                # chronology conflicts inspect earlier known envelopes.
+                known_envelopes.append((lo, hi, r["partition_date"]))
                 if previous_max is None or hi > previous_max:
                     previous_max, previous_date = hi, r["partition_date"]
 
@@ -283,6 +301,7 @@ def _summarize_group(rows: list[dict]) -> dict:
             "min_day_offset_histogram": dict(Counter(r[f"{clock}_min_utc_day_offset"] for r in complete)),
             "max_day_offset_histogram": dict(Counter(r[f"{clock}_max_utc_day_offset"] for r in complete)),
             "known_overlap_candidates": len(overlap),
+            "known_chronology_conflicts": sum(r.get(f"{clock}_chronology_conflict") is True for r in complete),
             "unknown_overlap_status": sum(r.get(f"{clock}_overlap_prior") is None for r in complete),
             "outside_examples": [
                 {"contract": r["contract"], "partition_date": r["partition_date"],
@@ -291,7 +310,7 @@ def _summarize_group(rows: list[dict]) -> dict:
             ],
             "overlap_examples": [
                 {"contract": r["contract"], "partition_date": r["partition_date"],
-                 "prior_max_partition_date": r[f"{clock}_prior_max_partition_date"]}
+                 "overlap_partition_date": r[f"{clock}_overlap_partition_date"]}
                 for r in overlap[:5]
             ],
         }
@@ -331,6 +350,7 @@ def audit(root: Path, *, progress: bool = False) -> tuple[list[dict], dict]:
         "limitations": [
             "Footer extrema describe observed non-null timestamps, not event completeness.",
             "Envelope overlap is a candidate for targeted scans, not proof of duplicate events.",
+            "Chronology conflicts include disjoint inverted envelopes and equal boundaries.",
             "Sunday comparisons use nominal Monday CME hours, not a verified holiday calendar.",
             "Weekly labels count observed distinct physical dates; edge weeks may be partial.",
             "No raw-source comparison, actual trading-date assignment or calendar qualification.",

@@ -67,6 +67,8 @@ def test_full_footers_and_overlap_independent_clocks(tmp_path, monkeypatch):
     assert b["ts_recv_overlap_prior"] is True
     assert b["ts_event_overlap_prior"] is False
     assert b["ts_recv_prior_max_partition_date"] == day.isoformat()
+    assert b["ts_recv_overlap_partition_date"] == day.isoformat()
+    assert b["ts_recv_chronology_conflict"] is True
     assert a["paired_partition"] is True
     assert b["paired_partition"] is False
     # Both report formats must serialize without reading event data.
@@ -122,3 +124,16 @@ def test_empty_root_and_old_layers(tmp_path):
     assert rows == []
     assert not summary["metadata_audit_complete"]
     assert set(summary["missing_layers"]) == {"normalized", "reconstructed"}
+
+
+def test_inverted_disjoint_envelopes_are_not_overlaps(tmp_path):
+    day1, day2 = date(2025, 10, 1), date(2025, 10, 2)
+    a = utc_day_bounds(day1).start_ns
+    _write(tmp_path, "mbo", "ESZ25", day1, [a + 100, a + 200])
+    _write(tmp_path, "mbo", "ESZ25", day2, [a + 10, a + 20])
+    rows, summary = audit(tmp_path)
+    later = rows[1]
+    assert later["ts_recv_chronology_conflict"] is True
+    assert later["ts_recv_overlap_prior"] is False
+    assert summary["groups"][0]["ts_recv"]["known_overlap_candidates"] == 0
+    assert summary["groups"][0]["ts_recv"]["known_chronology_conflicts"] == 1
