@@ -39,8 +39,8 @@ def scan(
         When no partition dates are supplied, search all available files for
         this contract. Filtering is half-open and uses integer nanoseconds.
     window : str, optional
-        Named Research window for each selected physical date. Requires date
-        or start/end. It filters the chosen files only; it is not a request
+        Union of named Research windows for the selected physical dates. Requires
+        date or start/end. It filters the chosen files only; it is not a request
         for complete exchange trading-date coverage.
     columns : sequence of str, optional
         Projection; None reads all columns. The clock may be filtered even
@@ -113,8 +113,8 @@ def scan(
         missing = set(columns) - set(schema.names)
         if missing:
             raise ValueError(f"Unknown columns: {sorted(missing)}")
-    if predicate is not None and not pa.types.is_integer(schema.field(spec.clock).type):
-        raise ValueError("Dataset clock is not an integer nanosecond field")
+    if predicate is not None and schema.field(spec.clock).type != pa.uint64():
+        raise ValueError("Dataset clock is not a canonical uint64 nanosecond field")
     source = ds.dataset(paths, format="parquet", schema=schema)
     # Bound readahead and avoid concurrent decompression of many fragments.
     scanner = source.scanner(columns=list(columns) if columns is not None else None,

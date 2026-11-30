@@ -15,7 +15,8 @@ from .paths import DateLike, parse_date
 def arrow_predicate(intervals: Sequence[SessionInterval], clock: str = "ts_recv") -> ds.Expression:
     """Build a balanced disjunction of integer half-open intervals."""
     field = ds.field(clock)
-    expressions = [(field >= i.start_ns) & (field < i.end_ns) for i in intervals]
+    expressions = [(field >= ds.scalar(pa.scalar(i.start_ns, type=pa.uint64()))) &
+                   (field < ds.scalar(pa.scalar(i.end_ns, type=pa.uint64()))) for i in intervals]
     if not expressions:
         return ds.scalar(False)
     while len(expressions) > 1:
@@ -51,12 +52,12 @@ def filter_window(table: pa.Table, product: str, date: DateLike, window: str,
     >>> filter_window(table, "NIY", "2025-06-16", "asia")
     """
     timestamps = table[clock]
-    if not pa.types.is_integer(timestamps.type):
-        raise TypeError("Window filtering requires an integer nanosecond clock")
+    if timestamps.type != pa.uint64():
+        raise TypeError("Window filtering requires the canonical uint64 nanosecond clock")
     mask = None
     for interval in research_intervals(product, parse_date(date), window):
-        current = pc.and_(pc.greater_equal(timestamps, interval.start_ns),
-                          pc.less(timestamps, interval.end_ns))
+        current = pc.and_(pc.greater_equal(timestamps, pa.scalar(interval.start_ns, type=pa.uint64())),
+                          pc.less(timestamps, pa.scalar(interval.end_ns, type=pa.uint64())))
         mask = current if mask is None else pc.or_(mask, current)
     return table.filter(mask)
 

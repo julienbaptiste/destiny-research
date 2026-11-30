@@ -84,7 +84,9 @@ class SessionConfig:
     """
     Per-session configuration passed to the adapter at session open.
 
-    session_date:    the calendar date being processed (UTC)
+    session_date:    provider source-file partition date (legacy field name).
+                     Not an exchange trading date; adapter symbol resolution
+                     still uses the original provider date convention.
     warmup_enabled:  whether overnight warmup is required for this product.
                      If True, the adapter must yield warmup events before
                      RTH events, and call signal_warmup_end() at the
