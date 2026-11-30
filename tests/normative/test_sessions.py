@@ -5,11 +5,12 @@ import time as system_time
 
 import pytest
 
-from ingestion.research_windows import research_intervals
+from ingestion.market_config import MARKET_CONFIG
+from ingestion.research_windows import RESEARCH_WINDOWS, research_intervals
 from ingestion.sessions import (
     NS_PER_SECOND, SessionCalendar, SessionInterval, datetime_to_ns,
     hkex_after_hours_interval, local_boundary_ns, regular_session_intervals,
-    session_where_clause, utc_day_bounds,
+    SESSION_PROFILES, session_profile, session_where_clause, utc_day_bounds,
 )
 
 
@@ -168,3 +169,48 @@ def test_duckdb_predicate_exact_nanosecond_boundaries():
                 "ORDER BY ts_recv"
             ).fetchall()
             assert result == [(p,) for p in (am.start_ns, am.end_ns - 1, pm.start_ns, pm.end_ns - 1)]
+
+
+@pytest.mark.parametrize("product", sorted(MARKET_CONFIG))
+def test_registry_profiles_resolve(product):
+    """Every registered product must reference valid and executable profiles."""
+    cfg = MARKET_CONFIG[product]
+    assert cfg["session_profile"] in SESSION_PROFILES
+    assert isinstance(cfg["research_windows"], tuple)
+    assert len(set(cfg["research_windows"])) == len(cfg["research_windows"])
+    day = date(2026, 2, 3)
+    assert regular_session_intervals(product, day)
+    for window in cfg["research_windows"]:
+        assert window in RESEARCH_WINDOWS
+        assert research_intervals(product, day, window)
+
+
+def test_new_product_reuses_profiles_without_engine_changes(monkeypatch):
+    """A synthetic product can reuse the existing CME and US profiles."""
+    monkeypatch.setitem(MARKET_CONFIG, "TEST_NEW", {
+        "session_profile": "CME_EQUITY",
+        "research_windows": ("us",),
+    })
+    day = date(2025, 3, 10)
+    assert regular_session_intervals("TEST_NEW", day) == regular_session_intervals("ES", day)
+    assert research_intervals("TEST_NEW", day, "us") == research_intervals("ES", day, "us")
+    calendar = SessionCalendar("TEST_NEW", "fixture", {
+        day: regular_session_intervals("TEST_NEW", day),
+    })
+    assert calendar.is_trading_day(day)
+    with pytest.raises(ValueError):
+        research_intervals("TEST_NEW", day, "asia")
+
+
+def test_unknown_registry_profiles_fail_explicitly(monkeypatch):
+    monkeypatch.setitem(MARKET_CONFIG, "TEST_BAD", {
+        "session_profile": "UNKNOWN",
+        "research_windows": ("unknown",),
+    })
+    day = date(2026, 2, 3)
+    with pytest.raises(ValueError, match="Unknown session profile"):
+        session_profile("TEST_BAD")
+    with pytest.raises(ValueError, match="Unknown Research window"):
+        research_intervals("TEST_BAD", day, "unknown")
+    with pytest.raises(ValueError):
+        regular_session_intervals("UNKNOWN_PRODUCT", day)
