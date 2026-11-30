@@ -60,8 +60,8 @@ A session boundary is not a universal trade eligibility rule. HKEX auction print
 
 1. Run `python -m pytest tests/normative/test_calendars.py -v` and `python tests/safety_net/run_candidate_preflight.py`.
 2. Run the existing API notebook `notebooks/tests/destiny_research_api.ipynb` if desired; the reader has not changed in this candidate.
-3. On the existing corpus, inspect all FSMI MBO partitions of May 29, 2025 for action counts. The published calendar marks that product closed even though a physical partition date exists. Do not infer a defect merely from files existing; investigate nonzero TRADE counts if present.
-4. Preserve existing corrected goldens. No canonical normalization or reconstruction code changed in R0.4; verify the existing 12 corrected fingerprint comparisons, do not refreeze the references.
+3. Run `python tests/safety_net/qualify_r0_4.py --output data/audits/r0_4_final.json` on the existing corpus. It verifies all 12 corrected fingerprints (physical SHA fast path; streaming semantic fallback) and counts actions in every FSMI MBO partition of May 29, 2025. The published calendar marks that product closed even though a physical partition date exists. Nonzero TRADE counts require investigation; no files is inconclusive.
+4. Preserve existing corrected goldens. No canonical normalization or reconstruction code changed in R0.4; never refreeze the references merely to make the check pass.
 5. Record local test results and outstanding CME holiday/contract-level gaps before closing the milestone.
 
 ## Sources (reviewed 2026-11-30)
