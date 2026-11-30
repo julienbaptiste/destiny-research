@@ -30,12 +30,13 @@ Check 1 — NO CROSSED SPREAD (RTH continuous only)
     prices can legitimately cross. This is the primary regression test
     for the synthetic CANCEL fix (2026-04-08).
 
-Check 2 — TRADE PRICE WITHIN SPREAD
-    For every TRADE row, the event price must lie within the spread of
-    the PREVIOUS snapshot: price >= prev_bid and price <= prev_ask.
-    The post-trade snapshot may have already consumed the level, so we
-    compare against the lagged TOB. Tolerance: auction trades at session
-    open may fall outside the first quoted spread.
+Check 2 — STANDALONE TRADE PRINTS (diagnostic only)
+    Under the canonical HKEX contract, ordinary TRADE/FILL/CANCEL bundles
+    emit one MBP-1 row at the final CANCEL. MBP-1 TRADE rows are standalone
+    prints without a resting-book mutation. Their price relative to the
+    preceding quoted spread is informative, not a reconstruction invariant.
+    This diagnostic does not contribute to the verdict. Validation of bundled
+    executions requires a separate canonical MBO-level check.
 
 Check 3 — SPREAD IN TICKS
     (ask_px_00 - bid_px_00) / tick_size must be >= 1 during continuous
@@ -49,23 +50,26 @@ Check 4 — SIZE POSITIVITY
     decrement from a fill). This was the symptom that revealed the
     side mapping bug (2026-04-08).
 
-Check 5 — BOOK CONTINUITY (RTH only)
-    If bid_px_00 or ask_px_00 is non-null at time t, it must be non-null
-    at t+1 (except after a CLEAR at session transitions). A side dropping
-    to null during continuous trading signals missing ADDs or excessive
-    CANCELs in the reconstruction.
+Check 5 — BOOK CONTINUITY (RTH continuous only)
+    Count quoted-to-null side transitions using canonical subsequence order.
+    A side may legitimately empty; the rate is a quality diagnostic with
+    explicit tolerances, not proof of a reconstruction defect.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 VERDICT THRESHOLDS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    RELIABLE   : all 5 checks pass with 0 violations (or < 0.001% tolerance)
-    ACCEPTABLE : minor violations on checks 2/3/5 (< 0.01%)
-    NEEDS_WORK : any check with > 0.01% violation rate, or any crossed spread
+    Rates are percentages, not fractions.
+    RELIABLE   : zero crossed/locked rows and negative sizes;
+                 maximum per-side null-drop rate <= 0.001%.
+    ACCEPTABLE : crossed/locked rates <= 0.0001%, no negative sizes;
+                 maximum per-side null-drop rate <= 0.01%.
+    NEEDS_WORK : any blocking check exceeds its ACCEPTABLE threshold.
+    Standalone trade prints are diagnostic only.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 USAGE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    # Single product, single date (front month auto-detected)
+    # Single product, single date (explicit contract)
     python tests/validation/validate_mbp1_hkex.py \\
         --product HSI --contract HSIG26 --date 20260202
 
@@ -132,26 +136,33 @@ YELLOW = "\033[93m"
 RESET  = "\033[0m"
 
 # ---------------------------------------------------------------------------
-# Verdict thresholds (violation rate = n_violations / n_rows_checked)
+# Verdict thresholds (percentage = 100 * violations / checked rows)
 # ---------------------------------------------------------------------------
-# crossed_rate : check 1 — 0 tolerance for RELIABLE
-# trade_rate   : check 2 — small tolerance for auction edge cases
-# size_neg_rate: check 4 — 0 tolerance (this is always a bug)
+# Standalone trade prints are deliberately excluded from verdict thresholds.
 
 _THRESHOLDS = {
     "RELIABLE": {
-        "max_crossed_rate":      0.0,
-        "max_trade_outside_rate": 0.01, # < 0.1% — ts_event/ts_recv divergence
-        "max_size_neg_rate":     0.0,
-        "max_null_drop_rate":    0.001,
+        "max_crossed_rate":       0.0,
+        "max_locked_rate":        0.0,
+        "max_size_neg_rate":      0.0,
+        "max_null_drop_rate":     0.001,
     },
     "ACCEPTABLE": {
-        "max_crossed_rate":      0.0001,
-        "max_trade_outside_rate": 1.0, # < 1% — tolerated on illiquid contracts
-        "max_size_neg_rate":     0.0,
-        "max_null_drop_rate":    0.01,
+        "max_crossed_rate":       0.0001,
+        "max_locked_rate":        0.0001,
+        "max_size_neg_rate":      0.0,
+        "max_null_drop_rate":     0.01,
     },
 }
+
+
+def _check_status(rate: float, threshold_key: str) -> str:
+    """Classify a blocking check using the same thresholds as the verdict."""
+    if rate <= _THRESHOLDS["RELIABLE"][threshold_key]:
+        return "PASS"
+    if rate <= _THRESHOLDS["ACCEPTABLE"][threshold_key]:
+        return "ACCEPTABLE"
+    return "FAIL"
 
 
 # ---------------------------------------------------------------------------
@@ -284,24 +295,17 @@ def _run_validation(
     """).fetchone()[0]
 
     # ══════════════════════════════════════════════════════════════════════
-    # CHECK 2 — Trade price within previous spread
+    # CHECK 2 — Standalone trade prints (diagnostic only)
     # ══════════════════════════════════════════════════════════════════════
-    # Use LAG() over a stable total order (ts_recv, sequence, rn) where rn
-    # is a ROW_NUMBER() that breaks ties deterministically. Without rn,
-    # events sharing the same ts_recv+sequence (e.g. TRADE and its synthetic
-    # CANCEL) have non-deterministic ordering in DuckDB → unstable results
-    # across runs.
-    # Known limitation: HKEX trade_time_ns (~10ms precision) can predate
-    # ts_recv by several ms. Trades at the boundary of a quote change may
-    # appear outside spread due to ts_event/ts_recv divergence — not a
-    # reconstruction error.
+    # Ordinary bundled trades emit a CANCEL snapshot at F_LAST. Do not
+    # infer that a standalone TRADE executed against the visible order book.
+    # Preserve the diagnostic, using canonical ordering within a sequence.
     trade_check = con.execute(f"""
         WITH numbered AS (
-            -- Assign a stable row number to break ts_recv+sequence ties
+            -- Preserve canonical ordering within a sequence.
             SELECT *,
                 ROW_NUMBER() OVER (
-                    ORDER BY ts_recv, sequence,
-                    CASE action WHEN 'TRADE' THEN 0 ELSE 1 END
+                    ORDER BY ts_recv, sequence, subsequence
                 ) AS rn
             FROM '{mbp1_path}'
             WHERE {rth_continuous_where}
@@ -325,7 +329,7 @@ def _run_validation(
         WHERE action = 'TRADE'
     """).fetchone()
     n_trades        = trade_check[0]
-    n_trade_outside = trade_check[1]
+    n_trade_outside = trade_check[1] or 0
 
     # ══════════════════════════════════════════════════════════════════════
     # CHECK 3 — Spread in ticks (distribution stats, RTH continuous)
@@ -376,14 +380,12 @@ def _run_validation(
     # A side that is non-null at t should remain non-null at t+1 unless
     # a CLEAR event intervenes. Count "null drops": transitions from
     # non-null to null that are NOT preceded by a CLEAR.
-    # ROW_NUMBER() tie-breaker ensures deterministic LAG ordering — same
-    # rationale as check 2.
+    # Use canonical subsequence ordering, as in the standalone print diagnostic.
     null_drop_check = con.execute(f"""
         WITH numbered AS (
             SELECT *,
                 ROW_NUMBER() OVER (
-                    ORDER BY ts_recv, sequence,
-                    CASE action WHEN 'TRADE' THEN 0 ELSE 1 END
+                    ORDER BY ts_recv, sequence, subsequence
                 ) AS rn
             FROM '{mbp1_path}'
             WHERE {rth_continuous_where}
@@ -414,6 +416,10 @@ def _run_validation(
     def _rate(n: int, total: int) -> float:
         return round(100.0 * n / total, 6) if total > 0 else 0.0
 
+    # A missing trade population is valid, but no quoted RTH coverage is not.
+    if n_total == 0 or n_both_sides == 0:
+        raise ValueError("No two-sided continuous RTH coverage for invariant validation")
+
     crossed_rate       = _rate(n_crossed, n_both_sides)
     trade_outside_rate = _rate(n_trade_outside, n_trades)
     locked_rate        = _rate(n_locked, n_spread_rows)
@@ -423,27 +429,28 @@ def _run_validation(
     ask_null_drop_rate = _rate(ask_null_drops, n_rth_continuous)
 
     # ── Verdict ───────────────────────────────────────────────────────────
-    # Check against thresholds — most restrictive first
-    crossed_pct       = n_crossed / n_both_sides * 100 if n_both_sides > 0 else 0
-    trade_outside_pct = n_trade_outside / n_trades * 100 if n_trades > 0 else 0
-    size_neg_pct      = (n_neg_bid + n_neg_ask) / n_total * 100 if n_total > 0 else 0
-    null_drop_pct     = max(bid_null_drop_rate, ask_null_drop_rate)
+    # Classify using unrounded percentages; reporting uses the same statuses.
+    # The standalone trade diagnostic is intentionally not a blocking check.
+    crossed_pct = 100.0 * n_crossed / n_both_sides if n_both_sides else 0.0
+    locked_pct = 100.0 * n_locked / n_spread_rows if n_spread_rows else 0.0
+    size_neg_pct = 100.0 * (n_neg_bid + n_neg_ask) / n_total if n_total else 0.0
+    null_drop_pct = (
+        100.0 * max(bid_null_drops, ask_null_drops) / n_rth_continuous
+        if n_rth_continuous else 0.0
+    )
 
-    rel = _THRESHOLDS["RELIABLE"]
-    acc = _THRESHOLDS["ACCEPTABLE"]
-
-    if (crossed_pct       <= rel["max_crossed_rate"] and
-        trade_outside_pct <= rel["max_trade_outside_rate"] and
-        size_neg_pct      <= rel["max_size_neg_rate"] and
-        null_drop_pct     <= rel["max_null_drop_rate"]):
-        verdict = "RELIABLE"
-    elif (crossed_pct       <= acc["max_crossed_rate"] and
-          trade_outside_pct <= acc["max_trade_outside_rate"] and
-          size_neg_pct      <= acc["max_size_neg_rate"] and
-          null_drop_pct     <= acc["max_null_drop_rate"]):
+    statuses = {
+        "crossed": _check_status(crossed_pct, "max_crossed_rate"),
+        "locked": _check_status(locked_pct, "max_locked_rate"),
+        "size": _check_status(size_neg_pct, "max_size_neg_rate"),
+        "continuity": _check_status(null_drop_pct, "max_null_drop_rate"),
+    }
+    if "FAIL" in statuses.values():
+        verdict = "NEEDS_WORK"
+    elif "ACCEPTABLE" in statuses.values():
         verdict = "ACCEPTABLE"
     else:
-        verdict = "NEEDS_WORK"
+        verdict = "RELIABLE"
 
     return {
         # Row counts
@@ -454,7 +461,7 @@ def _run_validation(
         "n_both_sides"       : n_both_sides,
         "n_crossed"          : n_crossed,
         "crossed_rate"       : crossed_rate,
-        # Check 2 — trade price
+        # Check 2 — standalone trade prints (diagnostic only)
         "n_trades"           : n_trades,
         "n_trade_outside"    : n_trade_outside,
         "trade_outside_rate" : trade_outside_rate,
@@ -478,7 +485,8 @@ def _run_validation(
         "ask_null_drops"     : ask_null_drops,
         "bid_null_drop_rate" : bid_null_drop_rate,
         "ask_null_drop_rate" : ask_null_drop_rate,
-        # Verdict
+        # Verdict and per-check statuses share one policy.
+        "check_statuses"     : statuses,
         "verdict"            : verdict,
     }
 
@@ -494,23 +502,14 @@ def _print_report(
 ) -> None:
     """Print a formatted validation report for one date."""
 
-    def _check_color(passed: bool) -> str:
-        return GREEN if passed else RED
-
-    def _pass_fail(passed: bool) -> str:
-        color = _check_color(passed)
-        return f"{color}{'PASS' if passed else 'FAIL'}{RESET}"
+    def _format_status(status: str) -> str:
+        color = {"PASS": GREEN, "ACCEPTABLE": YELLOW, "FAIL": RED}[status]
+        return f"{color}{status}{RESET}"
 
     verdict_color = GREEN if v["verdict"] == "RELIABLE" else (
         YELLOW if v["verdict"] == "ACCEPTABLE" else RED
     )
-
-    # Determine pass/fail per check
-    c1_pass = v["n_crossed"] == 0
-    c2_pass = v["trade_outside_rate"] <= 0.01
-    c3_pass = v["n_locked"] == 0
-    c4_pass = v["n_neg_bid"] == 0 and v["n_neg_ask"] == 0
-    c5_pass = v["bid_null_drops"] == 0 and v["ask_null_drops"] == 0
+    statuses = v["check_statuses"]
 
     print(f"\n{'=' * 72}")
     print(f"  {BOLD}MBP-1 INVARIANT VALIDATION — {product} {contract} {date_str}{RESET}")
@@ -521,31 +520,33 @@ def _print_report(
     print(f"{'─' * 72}")
 
     # Check 1
-    print(f"  {BOLD}Check 1 — Crossed Spread{RESET}          {_pass_fail(c1_pass)}")
+    print(f"  {BOLD}Check 1 — Crossed Spread{RESET}          {_format_status(statuses['crossed'])}")
     print(f"    Both sides quoted : {v['n_both_sides']:>12,}")
     print(f"    Crossed (bid≥ask) : {v['n_crossed']:>12,}  ({v['crossed_rate']:.4f}%)")
 
     # Check 2
-    print(f"  {BOLD}Check 2 — Trade Price in Spread{RESET}   {_pass_fail(c2_pass)}")
-    print(f"    Trades checked    : {v['n_trades']:>12,}")
+    print(f"  {BOLD}Check 2 — Standalone Trade Prints{RESET}  DIAGNOSTIC")
+    print(f"    Standalone prints : {v['n_trades']:>12,}")
     print(f"    Outside spread    : {v['n_trade_outside']:>12,}  ({v['trade_outside_rate']:.4f}%)")
 
+    print("    Not a blocking invariant: bundled executions require an MBO-level check.")
+
     # Check 3
-    print(f"  {BOLD}Check 3 — Spread Distribution{RESET}     {_pass_fail(c3_pass)}")
+    print(f"  {BOLD}Check 3 — Spread Distribution{RESET}     {_format_status(statuses['locked'])}")
     print(f"    Locked (< 1 tick) : {v['n_locked']:>12,}  ({v['locked_rate']:.4f}%)")
     print(f"    Spread (ticks)    :  avg={v['avg_spread']}  med={v['med_spread']}"
           f"  p95={v['p95_spread']}  p99={v['p99_spread']}")
     print(f"                         min={v['min_spread']}  max={v['max_spread']}")
 
     # Check 4
-    print(f"  {BOLD}Check 4 — Size Positivity{RESET}         {_pass_fail(c4_pass)}")
+    print(f"  {BOLD}Check 4 — Size Positivity{RESET}         {_format_status(statuses['size'])}")
     print(f"    Negative bid_sz   : {v['n_neg_bid']:>12,}  ({v['neg_bid_rate']:.4f}%)")
     print(f"    Negative ask_sz   : {v['n_neg_ask']:>12,}  ({v['neg_ask_rate']:.4f}%)")
 
     # Check 5
-    print(f"  {BOLD}Check 5 — Book Continuity{RESET}         {_pass_fail(c5_pass)}")
-    print(f"    Bid null drops    : {v['bid_null_drops']:>12,}  ({v['bid_null_drop_rate']:.4f}%)")
-    print(f"    Ask null drops    : {v['ask_null_drops']:>12,}  ({v['ask_null_drop_rate']:.4f}%)")
+    print(f"  {BOLD}Check 5 — Book Continuity{RESET}         {_format_status(statuses['continuity'])}")
+    print(f"    Bid null drops    : {v['bid_null_drops']:>12,}  ({v['bid_null_drop_rate']:.6f}%)")
+    print(f"    Ask null drops    : {v['ask_null_drops']:>12,}  ({v['ask_null_drop_rate']:.6f}%)")
 
     print(f"{'─' * 72}")
     print(f"  {BOLD}VERDICT: {verdict_color}{v['verdict']}{RESET}")
