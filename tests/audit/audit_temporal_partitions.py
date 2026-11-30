@@ -32,6 +32,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MAX_UINT64 = 2**64 - 1
 _SCHEMA = pa.schema([
     ("dataset", pa.string()), ("path", pa.string()),
+    ("file_kind", pa.string()),
     ("provider", pa.string()), ("venue", pa.string()),
     ("product", pa.string()), ("contract", pa.string()),
     ("partition_date", pa.string()), ("weekday", pa.string()),
@@ -150,9 +151,16 @@ def _clock_bounds(metadata: pq.FileMetaData, clock: str) -> dict[str, Any]:
 
 def inspect_partition(root: Path, dataset: str, path: Path) -> dict[str, Any]:
     """Read one footer and retain malformed/unreadable files in the report."""
-    row = dict(dataset=dataset, path=path.relative_to(root).as_posix(), status="ok")
+    row = dict(dataset=dataset, path=path.relative_to(root).as_posix(),
+               file_kind="canonical", status="ok")
     try:
-        row.update(_parse_path(root, dataset, path))
+        # Rejected-event sidecars use the canonical MBO path with a different
+        # suffix. Validate every path component before excluding from the gate.
+        is_rejected = dataset == "mbo" and path.name.endswith("_rejected.parquet")
+        canonical = path.with_name(path.name.removesuffix("_rejected.parquet") + "_mbo.parquet") if is_rejected else path
+        row.update(_parse_path(root, dataset, canonical))
+        if is_rejected:
+            row["file_kind"] = "rejected_sidecar"
     except (ValueError, KeyError) as exc:
         row.update(status="invalid_path", error=str(exc))
         return row
@@ -160,6 +168,11 @@ def inspect_partition(root: Path, dataset: str, path: Path) -> dict[str, Any]:
         row["file_bytes"] = path.stat().st_size
         metadata = pq.read_metadata(path)
         row.update(n_rows=metadata.num_rows, n_row_groups=metadata.num_row_groups)
+        if row["file_kind"] == "rejected_sidecar":
+            from ingestion.schema import REJECTED_EVENTS_SCHEMA
+            if not metadata.schema.to_arrow_schema().equals(REJECTED_EVENTS_SCHEMA, check_metadata=False):
+                row.update(status="invalid_sidecar_schema", error="Rejected-event schema mismatch")
+            return row
         day = date.fromisoformat(row["partition_date"])
         utc = utc_day_bounds(day)
         for clock in CLOCKS:
@@ -195,7 +208,7 @@ def _partition_key(row: dict) -> tuple:
 
 def annotate(rows: list[dict]) -> dict:
     """Compare physical keys and inclusive observed envelopes per instrument."""
-    valid = [r for r in rows if r.get("partition_date")]
+    valid = [r for r in rows if r.get("partition_date") and r.get("file_kind") != "rejected_sidecar"]
     keys = {d: {_partition_key(r) for r in valid if r["dataset"] == d} for d in LAYERS}
     for r in valid:
         other = "mbp1" if r["dataset"] == "mbo" else "mbo"
@@ -334,19 +347,29 @@ def audit(root: Path, *, progress: bool = False) -> tuple[list[dict], dict]:
                 print(f"Inspected {len(rows):,} Parquet footers", flush=True)
 
     differences = annotate(rows)
+    canonical = [r for r in rows if r["file_kind"] == "canonical"]
+    sidecars = [r for r in rows if r["file_kind"] == "rejected_sidecar"]
     groups = defaultdict(list)
-    for r in rows:
+    for r in canonical:
         if r.get("product"):
             groups[(r["dataset"], r["provider"], r["venue"], r["product"])].append(r)
     incomplete = [
-        r for r in rows if r["status"] != "ok" or any(
+        r for r in canonical if r["status"] != "ok" or any(
             r.get(f"{clock}_status") not in ("complete", "empty") for clock in CLOCKS
         )
     ]
-    counts = {d: sum(r["dataset"] == d for r in rows) for d in LAYERS}
+    sidecar_errors = [r for r in sidecars if r["status"] != "ok"]
+    counts = {d: sum(r["dataset"] == d for r in canonical) for d in LAYERS}
     summary = {
-        "audit_version": "r0.4.c.1-v1",
-        "scope": "all .parquet files under active normalized and reconstructed layers",
+        "audit_version": "r0.4.c.1-v2",
+        "scope": "canonical MBO/MBP-1 partitions and separately classified rejected-event sidecars",
+        "rejected_sidecars": {
+            "files": len(sidecars),
+            "rows_in_readable_footers": sum(r.get("n_rows", 0) for r in sidecars),
+            "status_counts": dict(Counter(r["status"] for r in sidecars)),
+            "files_by_product": dict(Counter(r["product"] for r in sidecars)),
+            "errors": [{"path": r["path"], "error": r.get("error")} for r in sidecar_errors],
+        },
         "limitations": [
             "Footer extrema describe observed non-null timestamps, not event completeness.",
             "Envelope overlap is a candidate for targeted scans, not proof of duplicate events.",
@@ -369,7 +392,7 @@ def audit(root: Path, *, progress: bool = False) -> tuple[list[dict], dict]:
             for r in incomplete[:20]
         ],
         "partition_key_differences": differences,
-        "metadata_audit_complete": not missing_layers and all(counts.values()) and not incomplete,
+        "metadata_audit_complete": not missing_layers and all(counts.values()) and not incomplete and not sidecar_errors,
         "groups": [
             dict(dataset=d, provider=p, venue=v, product=product, **_summarize_group(group))
             for (d, p, v, product), group in sorted(groups.items())
@@ -400,7 +423,8 @@ def main() -> int:
         json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     print(f"\nFiles: {summary['files_by_dataset']}")
-    print(f"Incomplete files: {summary['incomplete_files']}")
+    print(f"Incomplete canonical files: {summary['incomplete_files']}")
+    print(f"Rejected-event sidecars: {summary['rejected_sidecars']}")
     print(f"Partition key differences: { {k: v['count'] for k, v in summary['partition_key_differences'].items()} }")
     for group in summary["groups"]:
         print(f"{group['dataset']:4s} {group['product']:5s} "

@@ -137,3 +137,26 @@ def test_inverted_disjoint_envelopes_are_not_overlaps(tmp_path):
     assert later["ts_recv_overlap_prior"] is False
     assert summary["groups"][0]["ts_recv"]["known_overlap_candidates"] == 0
     assert summary["groups"][0]["ts_recv"]["known_chronology_conflicts"] == 1
+
+
+def test_rejected_sidecar_is_not_a_canonical_partition(tmp_path):
+    from ingestion.schema import REJECTED_EVENTS_SCHEMA
+    day = date(2026, 2, 3)
+    start = utc_day_bounds(day).start_ns
+    path = _write(tmp_path, "mbo", "HSIG26", day, [start])
+    _write(tmp_path, "mbp1", "HSIG26", day, [start])
+    sidecar = path.with_name(path.name.replace("_mbo.parquet", "_rejected.parquet"))
+    pq.write_table(pa.Table.from_batches([], schema=REJECTED_EVENTS_SCHEMA), sidecar)
+    rows, summary = audit(tmp_path)
+    assert summary["metadata_audit_complete"]
+    assert summary["files_by_dataset"] == {"mbo": 1, "mbp1": 1}
+    assert summary["rejected_sidecars"]["files"] == 1
+    assert summary["rejected_sidecars"]["status_counts"] == {"ok": 1}
+    rejected, = [r for r in rows if r["file_kind"] == "rejected_sidecar"]
+    assert rejected.get("paired_partition") is None
+    assert rejected.get("ts_recv_status") is None
+    # A canonical-looking but corrupt auxiliary file is still reported.
+    sidecar.write_bytes(b"corrupt")
+    _, summary = audit(tmp_path)
+    assert not summary["metadata_audit_complete"]
+    assert summary["rejected_sidecars"]["status_counts"] == {"footer_error": 1}
