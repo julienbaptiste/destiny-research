@@ -20,9 +20,14 @@ DST handling:
   - HKEX (HSI, MHI, HHI, MCH): HKT (UTC+8), fixed — no DST in Hong Kong
 
 Adding a new product:
-  1. Add an entry to MARKET_CONFIG with all required keys (see existing entries).
-  2. If the product uses a new rth_mode, implement it in rth_utc_bounds().
-  3. Update AVAILABLE_PRODUCTS if needed (auto-derived from MARKET_CONFIG).
+  1. Add an entry to MARKET_CONFIG with instrument and provider metadata.
+  2. Select a session_profile from ingestion.sessions and research_windows from
+     ingestion.research_windows; define new profiles only for new conventions.
+  3. AVAILABLE_PRODUCTS and exchange groups are derived from MARKET_CONFIG.
+  4. Check provider symbol resolution and add appropriate fixtures.
+
+The legacy session keys/helpers below remain temporarily for unmigrated
+consumers (R0.4.B). New temporal code uses the profile-based modules.
 """
 
 from __future__ import annotations
@@ -86,6 +91,8 @@ def _is_edt(d: date) -> bool:
 #   exchange          str   — exchange identifier (CME, EUREX, HKEX)
 #   provider          str   — data provider (databento, HKEX)
 #   local_tz          str   — IANA timezone for display (not used for filtering)
+#   session_profile   str   — reusable exchange schedule profile
+#   research_windows  tuple — allowed named observation profiles
 #   rth_mode          str   — 'us_eastern' | 'fixed_utc' | 'fixed_cet' | 'fixed_hkt'
 #
 # Session keys (UTC strings 'HH:MM:SS'):
@@ -115,6 +122,8 @@ MARKET_CONFIG: dict[str, dict] = {
     # ── CME Globex ────────────────────────────────────────────────────────────
 
     "ES": {
+        "session_profile":      "CME_EQUITY",
+        "research_windows":     ("us",),
         # E-mini S&P 500 Future — CME Globex
         # https://www.cmegroup.com/markets/equities/sp/e-mini-sandp500.contractSpecs.html
         "tick_size_fp":         250_000_000,        # 0.25 pt * 1e9
@@ -143,6 +152,8 @@ MARKET_CONFIG: dict[str, dict] = {
     },
 
     "NIY": {
+        "session_profile":      "CME_EQUITY",
+        "research_windows":     ("asia", "us"),
         # Nikkei 225 Future (JPY-denominated) — CME Globex
         # https://www.cmegroup.com/markets/equities/international-indices/nikkei-225-yen.contractSpecs.html
         #
@@ -184,6 +195,8 @@ MARKET_CONFIG: dict[str, dict] = {
     },
 
     "NKD": {
+        "session_profile":      "CME_EQUITY",
+        "research_windows":     ("asia", "us"),
         # Nikkei 225 Future (USD-denominated) — CME Globex
         # https://www.cmegroup.com/markets/equities/international-indices/nikkei-225-dollar.contractSpecs.html
         #
@@ -225,6 +238,8 @@ MARKET_CONFIG: dict[str, dict] = {
     # rth_mode='fixed_cet': session_where_clause() converts CET→UTC at query-build time.
 
     "FDAX": {
+        "session_profile":      "EUREX_EXTENDED",
+        "research_windows":     ("europe",),
         # DAX Future — Eurex EOBI
         # https://www.eurex.com/ex-en/markets/idx/dax/DAX-Futures-139902
         "tick_size_fp":         500_000_000,        # 0.5 pt * 1e9
@@ -250,6 +265,8 @@ MARKET_CONFIG: dict[str, dict] = {
     },
 
     "FESX": {
+        "session_profile":      "EUREX_EXTENDED",
+        "research_windows":     ("europe",),
         # Euro Stoxx 50 Future — Eurex EOBI
         # https://www.eurex.com/ex-en/markets/idx/stx/euro-stoxx-50-derivatives/products/EURO-STOXX-50-Index-Futures-160088
         "tick_size_fp":         1_000_000_000,      # 1 pt * 1e9
@@ -270,6 +287,8 @@ MARKET_CONFIG: dict[str, dict] = {
     },
 
     "FSMI": {
+        "session_profile":      "EUREX_STANDARD",
+        "research_windows":     ("europe",),
         # SMI Future — Eurex EOBI
         # https://www.eurex.com/ex-en/markets/idx/country/six/SMI-Futures-952762
         # Note: FSMI opens later than FDAX/FESX — follows SIX Exchange hours.
@@ -301,6 +320,8 @@ MARKET_CONFIG: dict[str, dict] = {
     # RTH here covers the main daytime session only (morning + afternoon).
 
     "HSI": {
+        "session_profile":      "HKEX_INDEX",
+        "research_windows":     ("day",),
         # Hang Seng Index Future — HKEX
         # OTR ~580:1 (outlier — see CONTEXT.md §3 microstructure notes)
         "tick_size_fp":         1_000_000_000,      # 1 pt * 1e9 — confirmed (NumberOfDecimalsPrice=0, validated 2026-02-03)
@@ -326,6 +347,8 @@ MARKET_CONFIG: dict[str, dict] = {
     },
 
     "MHI": {
+        "session_profile":      "HKEX_INDEX",
+        "research_windows":     ("day",),
         # Mini Hang Seng Index Future — HKEX
         # Same underlying as HSI, contract size 1/5 (HKD10/pt vs HKD50/pt)
         # Higher retail participation expected — OTR and cancel_rate likely differ
@@ -349,6 +372,8 @@ MARKET_CONFIG: dict[str, dict] = {
     },
 
     "HHI": {
+        "session_profile":      "HKEX_INDEX",
+        "research_windows":     ("day",),
         # H-shares China Enterprises Index Future — HKEX
         # Pure play China exposure via H-shares. Less liquid than HSI.
         # Fragmentation HHI/MCH likely more pronounced than HSI/MHI (see CONTEXT.md §3)
@@ -372,6 +397,8 @@ MARKET_CONFIG: dict[str, dict] = {
     },
 
     "MCH": {
+        "session_profile":      "HKEX_INDEX",
+        "research_windows":     ("day",),
         # Mini H-shares China Enterprises Index Future — HKEX
         # Same underlying as HHI, contract size 1/5 (HKD10/pt vs HKD50/pt)
         "tick_size_fp":         1_000_000_000,      # 1 pt * 1e9 — confirmed (NumberOfDecimalsPrice=0, validated 2026-02-03)

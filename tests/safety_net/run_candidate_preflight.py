@@ -97,6 +97,7 @@ def main() -> int:
                 "tests/normative/test_canonical_schema.py",
                 "tests/normative/test_hkex_candidate_semantics.py",
                 "tests/normative/test_normative_fixtures.py",
+                "tests/normative/test_sessions.py",
                 "-v",
             ],
         ),
