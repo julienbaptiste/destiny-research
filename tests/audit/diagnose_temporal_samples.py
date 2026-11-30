@@ -21,7 +21,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from config import DATA_ROOT
 from DestinyResearch.data.paths import partition_path
-from ingestion.market_config import F_SNAPSHOT, F_BAD_TS_RECV, F_BAD_TS
+from ingestion.schema import Flags
 from ingestion.sessions import (
     hkex_after_hours_interval, local_boundary_ns, regular_session_intervals,
     utc_day_bounds,
@@ -105,16 +105,16 @@ def diagnose_file(con, root: Path, row: dict, reasons: list[str]) -> dict:
     # All clock comparisons use integers; no global sort or event materialization.
     sql = f"""
         SELECT action, ({phase}) AS phase,
-               (CAST(flags AS INTEGER) & {F_SNAPSHOT}) != 0 AS snapshot,
-               (CAST(flags AS INTEGER) & {F_BAD_TS_RECV}) != 0 AS bad_recv,
-               (CAST(flags AS INTEGER) & {F_BAD_TS}) != 0 AS bad_event,
+               (CAST(flags AS INTEGER) & {int(Flags.F_SNAPSHOT)}) != 0 AS snapshot,
+               (CAST(flags AS INTEGER) & {int(Flags.F_BAD_TS_RECV)}) != 0 AS bad_recv,
+               (CAST(flags AS INTEGER) & {int(Flags.F_MAYBE_BAD_BOOK)}) != 0 AS maybe_bad_book,
                ts_event < {utc.start_ns} AS event_before_utc_day,
                COUNT(*) AS n_rows,
                MIN(ts_event) AS min_event_ns, MAX(ts_event) AS max_event_ns,
                MIN(ts_recv) AS min_recv_ns, MAX(ts_recv) AS max_recv_ns
         FROM read_parquet(?, hive_partitioning=false)
         GROUP BY ALL
-        ORDER BY phase, action, snapshot, bad_recv, bad_event, event_before_utc_day
+        ORDER BY phase, action, snapshot, bad_recv, maybe_bad_book, event_before_utc_day
     """
     result = con.execute(sql, [str(path)])
     names = [c[0] for c in result.description]
@@ -150,7 +150,7 @@ def main() -> int:
             results.append(diagnose_file(con, root, row, reasons))
     # Missing samples must remain visible; absence of a sample is not zero trades.
     report = {
-        "audit_version": "r0.4.c.1-targeted-v1",
+        "audit_version": "r0.4.c.1-targeted-v2",
         "scope": "deterministic diagnostic sample; no complete calendar or duplicate qualification",
         "hkex_phase_note": "Nominal local time bins, not verified market status. Feb 16 morning extends to 12:30.",
         "expected_hkex_product_dates": [[p, d] for p in HKEX_PRODUCTS for d in HKEX_DATES],

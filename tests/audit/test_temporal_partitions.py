@@ -175,7 +175,7 @@ def test_targeted_snapshot_and_hkex_phase(tmp_path):
     pq.write_table(pa.table({
         "ts_event": pa.array([utc.start_ns - 1, utc.start_ns + 1], type=pa.uint64()),
         "ts_recv": pa.array([utc.start_ns, utc.start_ns + 2], type=pa.uint64()),
-        "action": ["ADD", "TRADE"], "flags": pa.array([40, 128], type=pa.uint8()),
+        "action": ["ADD", "TRADE"], "flags": pa.array([40, 132], type=pa.uint8()),
     }), path)
     r = inspect_partition(tmp_path, "mbo", path)
     selected, = select_samples([r])
@@ -186,6 +186,9 @@ def test_targeted_snapshot_and_hkex_phase(tmp_path):
         snapshot, = [g for g in result["groups"] if g["snapshot"]]
         assert snapshot["bad_recv"] and snapshot["event_before_utc_day"]
         assert snapshot["n_rows"] == 1
+        trade, = [g for g in result["groups"] if g["action"] == "TRADE"]
+        assert trade["maybe_bad_book"] and not trade["bad_recv"]
+        assert "bad_event" not in trade
 
         day = date(2026, 2, 16)
         clock = local_boundary_ns(day, time(12, 15), "Asia/Hong_Kong")

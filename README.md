@@ -75,6 +75,10 @@ from Databento or HKEX. Adding a new exchange requires only a new adapter.
 
 ---
 
+## Research API and temporal conventions
+
+Use `import DestinyResearch as dr`, `dr.help()` and `dr.read?` in Jupyter. The generic `read()` and `scan()` functions provide Arrow-native data access; see the [API quickstart notebook](notebooks/tests/destiny_research_api.ipynb) and [temporal contract](docs/temporal_contract.md) for partition dates, scheduled trading dates, Research windows, UTC clocks and calendar coverage limitations.
+
 ## Project Structure
 
 ```
@@ -86,6 +90,10 @@ destiny-research/
 │   │   ├── databento_adapter.py     # Databento MBO → normalized MBO
 │   │   └── hkex_adapter.py          # HKEX OMD-D → normalized MBO
 │   ├── schema.py                    # Normalized MBO schema + action/side enums
+│   ├── market_config.py             # Instrument metadata and profile registry
+│   ├── sessions.py                  # Exact UTC session primitives
+│   ├── calendars.py                 # Versioned scheduled product calendars
+│   ├── research_windows.py          # Research observation profiles
 │   ├── validator.py                 # Per-event validation (STRICT / LOOSE modes)
 │   └── ingest.py                    # Ingestion orchestrator CLI
 │
@@ -98,7 +106,9 @@ destiny-research/
 │
 ├── DestinyResearch/
 │   ├── dr.py                        # Unified data access API (installable package)
-│   ├── market_config.py             # Per-product specs, RTH bounds, tick sizes
+│   ├── data/                        # Catalog, paths, readers and filters
+│   ├── analytics/                   # Descriptive statistics
+│   ├── tools/                       # Diagnostics and quick reference
 │   └── features/
 │       └── otr.py                   # Order-to-Trade Ratio intraday profile
 │
