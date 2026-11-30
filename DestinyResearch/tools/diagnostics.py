@@ -1,0 +1,108 @@
+"""Notebook-oriented discovery, metadata and quick reference."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from DestinyResearch.data.catalog import contracts, dates, datasets, products, windows
+from DestinyResearch.data.paths import Dataset, DateLike, RootLike, dataset_spec, partition_files, partition_path, product_config
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+
+def schema(dataset: Dataset, contract: str | None = None, date: DateLike | None = None,
+           *, data_root: RootLike = None) -> pa.Schema:
+    """Read an actual Parquet footer without loading event rows.
+
+    Parameters
+    ----------
+    dataset : {"mbo", "mbp1"}
+        Data product.
+    contract : str, optional
+        Limit the sample to an explicit contract.
+    date : str or datetime.date, optional
+        Exact partition date; requires contract.
+    data_root : str or pathlib.Path, optional
+        Override data root.
+
+    Returns
+    -------
+    pyarrow.Schema
+        Actual file schema; without contract/date, inspect the first
+        available file deterministically. This is not a schema release gate.
+
+    Examples
+    --------
+    >>> schema("mbo")
+    >>> schema("mbp1", "ESZ25", "2025-10-01")
+    """
+    dataset_spec(dataset)
+    if date is not None:
+        if contract is None:
+            raise ValueError("date requires contract")
+        return pq.read_schema(partition_path(dataset, contract, date, data_root))
+    symbols = [contract] if contract is not None else [
+        c for p in products() for c in contracts(p, dataset=dataset, data_root=data_root)]
+    for symbol in symbols:
+        paths = partition_files(dataset, symbol, data_root)
+        if paths:
+            return pq.read_schema(paths[0][1])
+    raise FileNotFoundError(f"No local files for {dataset}")
+
+
+def get_info(product: str, *, data_root: RootLike = None) -> dict:
+    """Return a copy of instrument metadata and local MBO coverage."""
+    from copy import deepcopy
+    cfg = deepcopy(product_config(product))
+    cfg["ticker"] = product
+    cfg["tick_size_pts"] = cfg["tick_size_fp"] / 1e9
+    cfg["price_floor_pts"] = cfg["price_floor_fp"] / 1e9
+    cfg["available_dates"] = dates(product, data_root=data_root)
+    cfg["contracts"] = contracts(product, data_root=data_root)
+    return cfg
+
+
+def show_info(product: str, *, data_root: RootLike = None) -> None:
+    """Print instrument specifications, profiles and local MBO coverage."""
+    info = get_info(product, data_root=data_root)
+    print(f"{product} — {info['exchange']} / {info['provider']}")
+    print(f"Tick: {info['tick_size_pts']} | Point value: {info['point_value']} {info['currency']}")
+    print(f"Session profile: {info['session_profile']} | Research windows: {windows(product)}")
+    print(f"Contracts: {info['contracts']} | Partitions: {len(info['available_dates'])}")
+
+
+def overview(*, data_root: RootLike = None) -> None:
+    """Print local partition coverage for each implemented dataset/product."""
+    for dataset in datasets():
+        print(f"\n{dataset}")
+        for product in products():
+            available = dates(product, dataset=dataset, data_root=data_root)
+            span = f"{available[0]} — {available[-1]}" if available else "no data"
+            print(f"  {product:6s} {len(available):4d} dates  {span}")
+
+
+def help() -> None:
+    """Print a quick API reference for notebook users."""
+    print("""DestinyResearch quick reference
+  datasets()                     Implemented dataset names
+  products()                     Registered instruments
+  contracts("ES")                Available canonical contracts
+  dates("ESZ25")                 Physical partition dates
+  windows("NIY")                 Research observation windows
+  schema("mbo")                  Inspect a local Parquet footer
+  read("mbo", "ESZ25", date="2025-10-01")
+  scan("mbo", "ESZ25", start="2025-10-01", end="2025-10-03")
+  get_contract_stats("ESZ25", "2025-10-01", window="us")
+  show_info("ES") / overview()
+  with_datetime(table) / to_df(table)
+  get_front_contract(..., method="volume")  Legacy, NON-CAUSAL
+Use Python's help(dr.read) or dr.read? in Jupyter for the full signature.
+Dates are physical partition labels. Use absolute UTC ns bounds for time queries.
+""")
+
+
+def to_df(table: pa.Table) -> pd.DataFrame:
+    """Explicitly materialize an Arrow table as pandas; may increase RAM."""
+    return table.to_pandas()
