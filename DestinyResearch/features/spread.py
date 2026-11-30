@@ -10,15 +10,15 @@ Typical usage
 import DestinyResearch as dr
 from DestinyResearch.features.spread import compute_spread
 
-contract  = dr.get_front_contract("ES", "2025-10-10")
+contract  = "ESZ25"  # Explicit contract
 tick_size = dr.get_info("ES")["tick_size_pts"]          # e.g. 0.25 for ES
 
 # RTH only
-tbl = dr.get_mbp1_rth(contract, "2025-10-10")
+tbl = dr.read("mbp1", contract, date="2025-10-10", window="us")
 profile = compute_spread(tbl, tick_size_pts=tick_size, bin_minutes=30)
 
 # Full day (no RTH filter)
-tbl = dr.get_mbp1(contract, "2025-10-10")
+tbl = dr.read("mbp1", contract, date="2025-10-10")
 profile = compute_spread(tbl, tick_size_pts=tick_size, bin_minutes=30)
 """
 
@@ -64,7 +64,7 @@ def compute_spread(
             ts_event  (uint64 / int64, nanoseconds UTC epoch)
             bid_px_00 (int64, fixed-point price * 1e9)
             ask_px_00 (int64, fixed-point price * 1e9)
-        Typically the output of dr.get_mbp1_rth() or dr.get_mbp1().
+        Typically the output of dr.read("mbp1", ...).
         No filtering is applied here — the caller decides the time scope.
     tick_size_pts : float
         Tick size in index points for the product (e.g. 0.25 for ES,

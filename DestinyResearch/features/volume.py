@@ -14,14 +14,14 @@ Typical usage
 import DestinyResearch as dr
 from DestinyResearch.features.volume import compute_volume
 
-contract = dr.get_front_contract("ES", "2025-10-10")
+contract = "ESZ25"  # Explicit contract
 
 # RTH only
-tbl = dr.get_mbo_rth(contract, "2025-10-10")
+tbl = dr.read("mbo", contract, date="2025-10-10", window="us")
 profile = compute_volume(tbl, bin_minutes=30)
 
 # Full day (no RTH filter)
-tbl = dr.get_mbo(contract, "2025-10-10")
+tbl = dr.read("mbo", contract, date="2025-10-10")
 profile = compute_volume(tbl, bin_minutes=30)
 """
 
@@ -53,7 +53,7 @@ def compute_volume(
         MBO Arrow table. Must contain columns:
             ts_event (uint64 / int64, nanoseconds UTC epoch)
             action   (string, e.g. 'ADD', 'CANCEL', 'TRADE', ...)
-        Typically the output of dr.get_mbo_rth() or dr.get_mbo().
+        Typically the output of dr.read("mbo", ...).
         No filtering is applied here — the caller decides the time scope.
     bin_minutes : int
         Width of each time bin in minutes. Default 30.

@@ -28,14 +28,14 @@ Typical usage
 import DestinyResearch as dr
 from DestinyResearch.features.otr import compute_otr
 
-contract = dr.get_front_contract("NIY", "2025-03-10")
+contract = "NIYM25"  # Explicit contract
 
 # RTH only (asia session)
-tbl = dr.get_mbo_rth(contract, "2025-03-10")
+tbl = dr.read("mbo", contract, date="2025-03-10", window="asia")
 profile = compute_otr(tbl, bin_minutes=30)
 
 # Full day (no RTH filter)
-tbl = dr.get_mbo(contract, "2025-03-10")
+tbl = dr.read("mbo", contract, date="2025-03-10")
 profile = compute_otr(tbl, bin_minutes=30)
 """
 
@@ -79,7 +79,7 @@ def compute_otr(
         MBO Arrow table. Must contain columns:
             ts_event (uint64 / int64, nanoseconds UTC epoch)
             action   (string: 'ADD', 'MODIFY', 'CANCEL', 'FILL', ...)
-        Typically the output of dr.get_mbo_rth() or dr.get_mbo().
+        Typically the output of dr.read("mbo", ...).
         No filtering is applied here — the caller decides the time scope.
     bin_minutes : int
         Width of each time bin in minutes. Default 30.

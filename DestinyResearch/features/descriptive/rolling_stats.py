@@ -1,7 +1,7 @@
 """
 rolling_stats.py — Rolling microstructure metrics over daily stats DataFrames.
 
-Input:  small daily DataFrame produced by dr.get_product_stats()
+Input:  small daily DataFrame produced by dr.to_df(dr.get_product_stats(...))
         (~250 rows per product per year, already aggregated by DuckDB)
 Output: same DataFrame enriched with rolling columns — stays in-memory,
         no I/O, no tick data loaded here.
@@ -11,8 +11,8 @@ Typical usage
 import DestinyResearch as dr
 from DestinyResearch.features.descriptive.rolling_stats import add_rolling_metrics, merge_products
 
-stats_niy = dr.get_product_stats("NIY", "2025-01-01", "2025-12-31", schema="mbo")
-stats_nkd = dr.get_product_stats("NKD", "2025-01-01", "2025-12-31", schema="mbo")
+stats_niy = dr.to_df(dr.get_product_stats("NIYU25", "2025-06-01", "2025-08-31", window="asia"))
+stats_nkd = dr.to_df(dr.get_product_stats("NKDU25", "2025-06-01", "2025-08-31", window="asia"))
 
 stats_niy = add_rolling_metrics(stats_niy, windows=[5, 20])
 stats_nkd = add_rolling_metrics(stats_nkd, windows=[5, 20])
@@ -54,7 +54,7 @@ def add_rolling_metrics(
     Parameters
     ----------
     df : pd.DataFrame
-        Output of dr.get_product_stats(). Must have a 'date' column (str or
+        Output of dr.to_df(dr.get_product_stats(...)). Must have a 'date' column (str or
         datetime) and at least one of the rollable metric columns.
     windows : sequence of int
         Rolling window sizes in trading days. Default (5, 20) = 1 week / 1 month.

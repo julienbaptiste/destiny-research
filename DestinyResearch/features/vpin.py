@@ -167,7 +167,7 @@ def classify_trades(
             side   (string): 'ASK' or 'BID' — aggressor side
             size   (int64):  trade size in contracts
 
-        Typically the output of dr.get_mbo_front_rth() filtered to
+        Typically the output of dr.read() with an explicit contract and window filtered to
         action == 'TRADE'.
 
     Returns
@@ -198,7 +198,7 @@ def classify_trades(
 
     Example
     -------
-    >>> tbl = dr.get_mbo_front_rth("ES", "2025-10-01")
+    >>> tbl = dr.read("mbo", "ESZ25", date="2025-10-01", window="us")
     >>> trades = tbl.filter(pc.field("action") == "TRADE")
     >>> classified = classify_trades(trades)
     >>> classified.column_names
@@ -519,6 +519,18 @@ def compute_vpin(
     return df
 
 
+def _read_legacy_front_window(product: str, day: str, session: str) -> pa.Table:
+    """Temporary adapter for legacy VPIN entry points; not a qualified roll rule."""
+    from DestinyResearch.data.catalog import windows
+    from DestinyResearch.data.contracts import get_front_contract
+    from DestinyResearch.data.readers import read
+
+    # Preserve the old default observation choice only in this legacy feature.
+    window_name = windows(product)[0] if session == "default" else session
+    contract = get_front_contract(product, day, method="volume")
+    return read("mbo", contract, date=day, window=window_name)
+
+
 def get_vpin(
     product: str,
     date: str,
@@ -595,10 +607,8 @@ def get_vpin(
     98         98  0.278901
     99         99  0.273456
     """
-    import DestinyResearch as dr
-
-    # Load MBO trades RTH
-    tbl = dr.get_mbo_front_rth(product, date, session=session)
+    # Legacy front selection remains non-causal until R0.5.
+    tbl = _read_legacy_front_window(product, date, session)
 
     if len(tbl) == 0:
         return pd.DataFrame(columns=[
@@ -736,10 +746,10 @@ def get_vpin_range(
     >>> plt.legend()
     >>> plt.show()
     """
-    import DestinyResearch as dr
+    from DestinyResearch.data.catalog import dates as available_dates
 
-    # Get available dates in range
-    all_dates = dr.get_available_dates(product)
+    # Get available physical partition dates in range.
+    all_dates = available_dates(product)
     dates = [d for d in all_dates if start_date <= d <= end_date]
 
     if not dates:
@@ -761,7 +771,7 @@ def get_vpin_range(
 
     for date in dates:
         # Load MBO trades RTH for this day
-        tbl = dr.get_mbo_front_rth(product, date, session=session)
+        tbl = _read_legacy_front_window(product, date, session)
 
         if len(tbl) == 0:
             continue  # Skip empty days (holidays, data gaps)

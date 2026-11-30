@@ -98,7 +98,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import date, datetime, timezone
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -112,6 +112,7 @@ sys.path.insert(0, str(_REPO_ROOT))
 
 from config import DATA_RECONSTRUCTED                         # noqa: E402
 from ingestion.market_config import MARKET_CONFIG             # noqa: E402
+from ingestion.research_windows import research_intervals       # noqa: E402
 from ingestion.schema import reconstructed_path               # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -197,26 +198,10 @@ def _our_mbp1_path(product: str, contract: str, date_str: str) -> Path:
 # ---------------------------------------------------------------------------
 
 def _rth_ns_bounds(product: str, date_str: str) -> tuple[int, int, int, int]:
-    """
-    Return RTH nanosecond bounds for HKEX products.
-
-    Returns (morning_start_ns, lunch_start_ns, lunch_end_ns, afternoon_end_ns).
-    All HKEX products use fixed UTC with a lunch break.
-    """
-    cfg = MARKET_CONFIG[product]
-    d = date(int(date_str[:4]), int(date_str[4:6]), int(date_str[6:]))
-
-    def _hms_to_ns(hms: str) -> int:
-        h, m, s = map(int, hms.split(":"))
-        dt = datetime(d.year, d.month, d.day, h, m, s, tzinfo=timezone.utc)
-        return int(dt.timestamp()) * 10**9
-
-    rth_start = _hms_to_ns(cfg["rth_start_utc"])
-    rth_end   = _hms_to_ns(cfg["rth_end_utc"])
-    lunch_s   = _hms_to_ns(cfg["lunch_break_start"])
-    lunch_e   = _hms_to_ns(cfg["lunch_break_end"])
-
-    return rth_start, lunch_s, lunch_e, rth_end
+    """Resolve the same daytime observation profile as the Research API."""
+    day = date(int(date_str[:4]), int(date_str[4:6]), int(date_str[6:]))
+    morning, afternoon = research_intervals(product, day, "day")
+    return morning.start_ns, morning.end_ns, afternoon.start_ns, afternoon.end_ns
 
 
 # ---------------------------------------------------------------------------

@@ -17,14 +17,14 @@ Typical usage
 import DestinyResearch as dr
 from DestinyResearch.features.depth import compute_depth
 
-contract = dr.get_front_contract("ES", "2025-10-10")
+contract = "ESZ25"  # Explicit contract
 
 # RTH only
-tbl = dr.get_mbp1_rth(contract, "2025-10-10")
+tbl = dr.read("mbp1", contract, date="2025-10-10", window="us")
 profile = compute_depth(tbl, bin_minutes=30)
 
 # Full day (no RTH filter)
-tbl = dr.get_mbp1(contract, "2025-10-10")
+tbl = dr.read("mbp1", contract, date="2025-10-10")
 profile = compute_depth(tbl, bin_minutes=30)
 """
 
@@ -65,7 +65,7 @@ def compute_depth(
             ts_event  (uint64 / int64, nanoseconds UTC epoch)
             bid_sz_00 (uint32, number of contracts at best bid)
             ask_sz_00 (uint32, number of contracts at best ask)
-        Typically the output of dr.get_mbp1_rth() or dr.get_mbp1().
+        Typically the output of dr.read("mbp1", ...).
         No filtering is applied here — the caller decides the time scope.
     bin_minutes : int
         Width of each time bin in minutes. Default 30.
