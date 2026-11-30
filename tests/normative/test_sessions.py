@@ -147,3 +147,24 @@ def test_host_timezone_independence(monkeypatch):
         else:
             monkeypatch.setenv("TZ", original)
         system_time.tzset()
+
+
+def test_duckdb_predicate_exact_nanosecond_boundaries():
+    import duckdb
+
+    day = date(2026, 2, 3)
+    am, pm = research_intervals("HSI", day, "day")
+    points = [
+        am.start_ns - 1, am.start_ns, am.end_ns - 1, am.end_ns,
+        pm.start_ns - 1, pm.start_ns, pm.end_ns - 1, pm.end_ns,
+    ]
+    with duckdb.connect() as con:
+        con.execute("CREATE TABLE events (ts_recv UBIGINT)")
+        con.executemany("INSERT INTO events VALUES (?)", [(p,) for p in points])
+        for zone in ("UTC", "Europe/Paris", "America/New_York"):
+            con.execute(f"SET TimeZone = '{zone}'")
+            result = con.execute(
+                f"SELECT ts_recv FROM events WHERE {session_where_clause((am, pm))} "
+                "ORDER BY ts_recv"
+            ).fetchall()
+            assert result == [(p,) for p in (am.start_ns, am.end_ns - 1, pm.start_ns, pm.end_ns - 1)]
