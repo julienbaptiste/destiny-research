@@ -43,8 +43,8 @@ def schema(dataset: Dataset, contract: str | None = None, date: DateLike | None 
         if contract is None:
             raise ValueError("date requires contract")
         return pq.read_schema(partition_path(dataset, contract, date, data_root))
-    symbols = [contract] if contract is not None else [
-        c for p in products() for c in contracts(p, dataset=dataset, data_root=data_root)]
+    symbols = (contract,) if contract is not None else (
+        c for p in products() for c in contracts(p, dataset=dataset, data_root=data_root))
     for symbol in symbols:
         paths = partition_files(dataset, symbol, data_root)
         if paths:
@@ -95,7 +95,11 @@ def help() -> None:
   read("mbo", "ESZ25", date="2025-10-01")
   scan("mbo", "ESZ25", start="2025-10-01", end="2025-10-03")
   get_contract_stats("ESZ25", "2025-10-01", window="us")
-  show_info("ES") / overview()
+  get_product_stats("ESZ25", "2025-10-01", "2025-10-03")
+  get_cross_market_summary(["ESZ25"], "2025-10-01")
+  filter_window(table, "ES", "2025-10-01", "us")
+  get_info("ES") / show_info("ES") / overview()
+  futures_month_codes()
   with_datetime(table) / to_df(table)
   get_front_contract(..., method="volume")  Legacy, NON-CAUSAL
 Use Python's help(dr.read) or dr.read? in Jupyter for the full signature.

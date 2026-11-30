@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ingestion.market_config import MARKET_CONFIG
-from .paths import DATASETS, Dataset, DateLike, RootLike, parse_date, partition_files, product_config, product_dir, product_from_contract
+from .paths import DATASETS, Dataset, DateLike, RootLike, parse_date, partition_files, partition_path, product_config, product_dir, product_from_contract
 
 
 def datasets() -> dict[str, str]:
@@ -69,7 +69,9 @@ def contracts(product: str, *, dataset: Dataset = "mbo", date: DateLike | None =
             continue
         if product_from_contract(contract) != product:
             raise ValueError(f"Contract/product path mismatch: {directory}")
-        if any(day is None or d == day for d, _ in partition_files(dataset, contract, data_root)):
+        exists = (partition_path(dataset, contract, day, data_root).is_file() if day is not None
+                  else bool(partition_files(dataset, contract, data_root)))
+        if exists:
             found.append(contract)
     return sorted(found)
 

@@ -10,6 +10,21 @@ from DestinyResearch.data.catalog import dates
 from DestinyResearch.data.paths import DateLike, RootLike, parse_date, partition_path, product_config, product_from_contract
 
 
+# Keep empty/all-null aggregate outputs type-stable across partitions.
+_STATS_SCHEMA = pa.schema([
+    ("contract", pa.string()), ("product", pa.string()), ("date", pa.string()),
+    ("schema", pa.string()), ("session", pa.string()),
+    *((name, pa.int64()) for name in (
+        "n_rows", "n_add", "n_cancel", "n_modify", "n_trade", "n_fill", "n_clear",
+        "price_min", "price_max",
+    )),
+    *((name, pa.float64()) for name in (
+        "cancel_rate", "fill_rate", "order_to_trade_ratio", "price_min_pts", "price_max_pts",
+    )),
+    ("price_range_ticks", pa.int64()), ("tick_size_pts", pa.float64()),
+])
+
+
 def get_contract_stats(contract: str, date: DateLike, *, window: str | None = None,
                        data_root: RootLike = None) -> dict:
     """Aggregate canonical MBO action counts and trade price bounds.
@@ -93,12 +108,13 @@ def get_product_stats(contract: str, start: DateLike, end: DateLike, *,
     pyarrow.Table
         One row per available partition, including zero-trade days.
     """
+    product_from_contract(contract)
     lo, hi = parse_date(start), parse_date(end)
     if lo > hi:
         raise ValueError("start must be <= end")
     rows = [get_contract_stats(contract, d, window=window, data_root=data_root)
             for d in dates(contract, data_root=data_root) if lo <= parse_date(d) <= hi]
-    return pa.Table.from_pylist(rows)
+    return pa.Table.from_pylist(rows, schema=_STATS_SCHEMA)
 
 
 def get_cross_market_summary(contracts: list[str], date: DateLike, *,
@@ -119,4 +135,5 @@ def get_cross_market_summary(contracts: list[str], date: DateLike, *,
     pyarrow.Table
         One row per contract. Missing files raise rather than silently skip.
     """
-    return pa.Table.from_pylist([get_contract_stats(c, date, data_root=data_root) for c in contracts])
+    return pa.Table.from_pylist([get_contract_stats(c, date, data_root=data_root) for c in contracts],
+                               schema=_STATS_SCHEMA)

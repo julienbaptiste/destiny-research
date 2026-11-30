@@ -65,7 +65,9 @@ def test_catalog_and_facade(es, capsys):
 def test_read_projection_window_and_streaming(es):
     root, day, interval, expected, _ = es
     table = dr.read("mbo", "ESZ25", date=day, data_root=root)
-    assert table.equals(expected)
+    assert table.schema.equals(expected.schema)
+    # Parquet row groups may use different dictionary encodings for equal values.
+    assert table.to_pylist() == expected.to_pylist()
     # The timestamp filter works even when ts_recv is not projected.
     args = dict(date=day, window="us", columns=["action", "price"],
                 batch_size=2, data_root=root)
@@ -114,6 +116,10 @@ def test_hkex_lunch_and_statistics(tmp_path):
     assert stats["price_min_pts"] == 5000
     assert dr.get_product_stats("HSIG26", day, day, window="day", data_root=tmp_path)["n_trade"].to_pylist() == [4]
     assert dr.get_cross_market_summary(["HSIG26"], day, data_root=tmp_path)["n_trade"].to_pylist() == [8]
+    empty = dr.get_product_stats("HSIG26", "2026-02-04", "2026-02-04", data_root=tmp_path)
+    assert empty.num_rows == 0
+    assert empty["n_trade"].type == pa.int64()
+    assert empty["fill_rate"].type == pa.float64()
 
 
 def test_mbp1_registry_and_real_price_passthrough(es):
