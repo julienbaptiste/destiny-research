@@ -15,14 +15,29 @@ from typing import Iterable, Mapping
 from zoneinfo import ZoneInfo
 import re
 
+from ingestion.market_config import MARKET_CONFIG
+
 NS_PER_SECOND = 1_000_000_000
 NS_PER_DAY = 86_400 * NS_PER_SECOND
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _ONE_DAY = timedelta(days=1)
-_CME = frozenset(("ES", "NIY", "NKD"))
-_EUREX = frozenset(("FDAX", "FESX", "FSMI"))
-_HKEX = frozenset(("HSI", "MHI", "HHI", "MCH"))
-PRODUCTS = _CME | _EUREX | _HKEX
+SESSION_PROFILES = frozenset((
+    "CME_EQUITY",
+    "EUREX_EXTENDED",
+    "EUREX_STANDARD",
+    "HKEX_INDEX",
+))
+
+
+def session_profile(product: str) -> str:
+    """Resolve the schedule profile from the single instrument registry."""
+    try:
+        profile = MARKET_CONFIG[product]["session_profile"]
+    except KeyError as exc:
+        raise ValueError(f"Unknown product or missing session profile: {product}") from exc
+    if profile not in SESSION_PROFILES:
+        raise ValueError(f"Unknown session profile: {product}/{profile}")
+    return profile
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -105,25 +120,26 @@ def regular_session_intervals(product: str, day: date) -> tuple[SessionInterval,
     explicitly when building the trading-date calendar. Weekends and holidays
     must be resolved by the caller, not inferred from these templates.
     """
-    if product in _CME:
+    profile = session_profile(product)
+    if profile == "CME_EQUITY":
         return (SessionInterval(
             local_boundary_ns(day - _ONE_DAY, time(17), "America/Chicago"),
             local_boundary_ns(day, time(16), "America/Chicago"),
         ),)
-    if product in ("FDAX", "FESX"):
+    if profile == "EUREX_EXTENDED":
         # Extended Asian-hours opening is fixed in UTC; closing is local.
         return (SessionInterval(
             local_boundary_ns(day, time(0, 10), "UTC"),
             local_boundary_ns(day, time(22), "Europe/Berlin"),
         ),)
-    if product == "FSMI":
+    if profile == "EUREX_STANDARD":
         return (local_interval(day, time(7, 50), time(22), "Europe/Berlin"),)
-    if product in _HKEX:
+    if profile == "HKEX_INDEX":
         return (
             local_interval(day, time(9, 15), time(12), "Asia/Hong_Kong"),
             local_interval(day, time(13), time(16, 30), "Asia/Hong_Kong"),
         )
-    raise ValueError(f"Unknown product: {product}")
+    raise RuntimeError(f"Unhandled session profile: {profile}")
 
 
 def hkex_after_hours_interval(evening_date: date) -> SessionInterval:
@@ -156,8 +172,7 @@ class SessionCalendar:
         self, product: str, version: str,
         entries: Mapping[date, Iterable[SessionInterval]],
     ) -> None:
-        if product not in PRODUCTS:
-            raise ValueError(f"Unknown product: {product}")
+        session_profile(product)
         if not version.strip() or not entries:
             raise ValueError("Calendar version and explicit entries are required")
         self.product = product
