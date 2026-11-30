@@ -160,3 +160,42 @@ def test_rejected_sidecar_is_not_a_canonical_partition(tmp_path):
     _, summary = audit(tmp_path)
     assert not summary["metadata_audit_complete"]
     assert summary["rejected_sidecars"]["status_counts"] == {"footer_error": 1}
+
+
+def test_targeted_snapshot_and_hkex_phase(tmp_path):
+    import duckdb
+    from diagnose_temporal_samples import diagnose_file, select_samples
+    from ingestion.sessions import local_boundary_ns
+    from datetime import time
+
+    day = date(2025, 10, 5)
+    utc = utc_day_bounds(day)
+    path = partition_path("mbo", "ESZ25", day, tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.table({
+        "ts_event": pa.array([utc.start_ns - 1, utc.start_ns + 1], type=pa.uint64()),
+        "ts_recv": pa.array([utc.start_ns, utc.start_ns + 2], type=pa.uint64()),
+        "action": ["ADD", "TRADE"], "flags": pa.array([40, 128], type=pa.uint8()),
+    }), path)
+    r = inspect_partition(tmp_path, "mbo", path)
+    selected, = select_samples([r])
+    assert selected[1] == ["prior_utc_event"]
+    with duckdb.connect() as con:
+        result = diagnose_file(con, tmp_path, *selected)
+        assert result["row_count_matches_audit"]
+        snapshot, = [g for g in result["groups"] if g["snapshot"]]
+        assert snapshot["bad_recv"] and snapshot["event_before_utc_day"]
+        assert snapshot["n_rows"] == 1
+
+        day = date(2026, 2, 16)
+        clock = local_boundary_ns(day, time(12, 15), "Asia/Hong_Kong")
+        path = partition_path("mbo", "HSIG26", day, tmp_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.table({
+            "ts_event": pa.array([clock], type=pa.uint64()),
+            "ts_recv": pa.array([clock], type=pa.uint64()),
+            "action": ["TRADE"], "flags": pa.array([128], type=pa.uint8()),
+        }), path)
+        row = inspect_partition(tmp_path, "mbo", path)
+        result = diagnose_file(con, tmp_path, row, ["hkex_holiday_check"])
+        assert result["groups"][0]["phase"] == "morning"
