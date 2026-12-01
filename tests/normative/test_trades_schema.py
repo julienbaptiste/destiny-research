@@ -73,10 +73,11 @@ def test_invalid_partition_identity(tmp_path, contract, day, error):
         trades_partition_path(contract, day, tmp_path)
 
 
-def test_public_registry_not_changed(tmp_path):
-    assert set(dr.datasets()) == {"mbo", "mbp1"}
-    with pytest.raises(ValueError, match="Unknown dataset"):
-        partition_path("trades", "NIYU25", "20250616", tmp_path)
+def test_public_registry_uses_same_reserved_layout(tmp_path):
+    assert set(dr.datasets()) == {"mbo", "mbp1", "trades"}
+    assert partition_path("trades", "NIYU25", "20250616", tmp_path) == (
+        trades_partition_path("NIYU25", "20250616", tmp_path)
+    )
 
 
 def test_missing_source_preserves_destination(tmp_path):
