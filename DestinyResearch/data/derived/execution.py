@@ -176,6 +176,8 @@ def execute_trades_plan(
     audit_errors: list[str] = []
     active = None
     published_count = 0
+    published_source_rows = 0
+    published_trade_count = 0
     failed_count = 0
     last_progress = started
 
@@ -199,6 +201,8 @@ def execute_trades_plan(
                     record.update(outcome="PUBLISHED", reason_code="VALIDATED_AND_PUBLISHED")
                     record.update(_published(result))
                     published_count += 1
+                    published_source_rows += result.source_row_count
+                    published_trade_count += result.trade_count
                 else:
                     record.update(outcome="REPORTED" if row["action"] == "REPORT" else "SKIPPED",
                                   reason_code=row["reason_code"], detail=row["detail"])
@@ -232,8 +236,10 @@ def execute_trades_plan(
                 try:
                     elapsed = now - started
                     remaining = (len(rows) - i - 1) * elapsed / (i + 1)
+                    rate = published_source_rows / elapsed if elapsed > 0 else 0.0
                     print(f"[trades] {i+1}/{len(rows)} | published={published_count} "
-                          f"failed={failed_count} | elapsed={elapsed:.1f}s "
+                          f"failed={failed_count} | trades={published_trade_count} "
+                          f"source_rows/s={rate:.0f} | elapsed={elapsed:.1f}s "
                           f"rough_eta={remaining:.1f}s", file=sys.stderr, flush=True)
                 except Exception:
                     pass
