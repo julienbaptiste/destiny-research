@@ -14,7 +14,7 @@ from typing import Literal
 from config import DATA_ROOT
 from ingestion.market_config import MARKET_CONFIG
 
-Dataset = Literal["mbo", "mbp1"]
+Dataset = Literal["mbo", "mbp1", "trades"]
 DateLike = str | date
 RootLike = str | Path | None
 
@@ -30,10 +30,8 @@ class DatasetSpec:
 DATASETS = MappingProxyType({
     "mbo": DatasetSpec("normalized", "mbo", "Canonical market-by-order events"),
     "mbp1": DatasetSpec("reconstructed", "mbp1", "Atomic top-of-book snapshots"),
+    "trades": DatasetSpec("derived/trades", "trades", "Canonical trade prints"),
 })
-
-# Physical layout is reserved before the public reader/catalog integration.
-_TRADES_SPEC = DatasetSpec("derived/trades", "trades", "Canonical trade prints")
 
 
 def dataset_spec(dataset: str) -> DatasetSpec:
@@ -74,7 +72,7 @@ def product_from_contract(contract: str) -> str:
 
 
 def _product_dir_for_spec(spec: DatasetSpec, product: str, data_root: RootLike) -> Path:
-    """Resolve the same physical identity for registered and reserved layouts."""
+    """Resolve the physical identity for a registered dataset layout."""
     cfg = product_config(product)
     root = Path(data_root) if data_root is not None else DATA_ROOT
     return (root / spec.layer / f"provider={cfg['provider']}" /
@@ -99,12 +97,8 @@ def partition_path(dataset: str, contract: str, day: DateLike, data_root: RootLi
 
 
 def trades_partition_path(contract: str, day: DateLike, data_root: RootLike = None) -> Path:
-    """Resolve a Trades Only destination without I/O or public registration.
-
-    RD.5.A uses the reserved layout; RD.5.B will register the same DatasetSpec.
-    Dates are source physical labels, never inferred trading dates.
-    """
-    return _partition_path_for_spec(_TRADES_SPEC, contract, parse_date(day), data_root)
+    """Resolve a Trades Only destination using the public physical registry."""
+    return partition_path("trades", contract, day, data_root)
 
 
 def partition_files(dataset: str, contract: str, data_root: RootLike = None) -> list[tuple[date, Path]]:
