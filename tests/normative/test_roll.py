@@ -11,7 +11,6 @@ from DestinyResearch.data.paths import partition_path
 from DestinyResearch.data.roll import _expiry_guard
 from ingestion.calendars import historical_calendar
 from ingestion.research_windows import research_intervals
-from ingestion.sessions import NS_PER_DAY, utc_day_bounds
 
 
 def _write(root, contract, label, events):
@@ -133,3 +132,32 @@ def test_expiry_guard_and_year_decoding(tmp_path):
     _write(tmp_path, "HSIG26", day, [(interval.start_ns, 100, "TRADE", 128)])
     _write(tmp_path, "HSIH26", day, [(interval.start_ns, 1, "TRADE", 128)])
     assert dr.get_front_contract("HSI", "2026-02-26", data_root=tmp_path) == "HSIH26"
+
+
+def test_asia_and_us_use_corresponding_prior_windows(tmp_path):
+    ref, target = date(2025, 6, 16), date(2025, 6, 17)
+    asia, = research_intervals("NIY", ref, "asia")
+    us, = research_intervals("NIY", ref, "us")
+    for contract, a, u in (("NIYU25", 10, 1), ("NIYZ25", 1, 10)):
+        _write(tmp_path, contract, ref, [
+            (asia.start_ns, a, "TRADE", 128), (us.start_ns, u, "TRADE", 128),
+        ])
+    assert dr.get_front_contract("NIY", target, window="asia", data_root=tmp_path) == "NIYU25"
+    assert dr.get_front_contract("NIY", target, window="us", data_root=tmp_path) == "NIYZ25"
+
+
+def test_hkex_target_evening_in_shared_reference_file(tmp_path):
+    ref, target = date(2026, 2, 3), date(2026, 2, 4)
+    cal = historical_calendar("HSI")
+    previous, am, pm = cal.session_intervals(ref)
+    next_evening = cal.session_intervals(target)[0]
+    assert physical_labels("HSI", (next_evening,)) == (ref,)
+    for contract in ("HSIG26", "HSIH26"):
+        _write(tmp_path, contract, date(2026, 2, 2), [(previous.start_ns, 1, "TRADE", 128)])
+    _write(tmp_path, "HSIG26", ref, [(am.start_ns, 100, "TRADE", 128)])
+    _write(tmp_path, "HSIH26", ref, [(am.start_ns, 1, "TRADE", 128)])
+    args = dict(window="exchange", data_root=tmp_path)
+    assert dr.get_front_contract("HSI", target, **args) == "HSIG26"
+    _write(tmp_path, "HSIH26", ref, [(am.start_ns, 1, "TRADE", 128),
+                                    (next_evening.start_ns, 2**32-1, "TRADE", 128)])
+    assert dr.get_front_contract("HSI", target, **args) == "HSIG26"

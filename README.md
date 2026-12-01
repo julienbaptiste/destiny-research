@@ -79,6 +79,8 @@ from Databento or HKEX. Adding a new exchange requires only a new adapter.
 
 Use `import DestinyResearch as dr`, `dr.help()` and `dr.read?` in Jupyter. The generic `read()` and `scan()` functions provide Arrow-native data access; see the [API quickstart notebook](notebooks/tests/destiny_research_api.ipynb) and [temporal contract](docs/temporal_contract.md) for partition dates, scheduled trading dates, Research windows, UTC clocks and calendar coverage limitations.
 
+Causal contract selection: see the [R0.5 roll policy](docs/roll_policy.md) and [diagnostic notebook](notebooks/tests/causal_roll_policy.ipynb). The new selector uses prior completed windows, with volume or trade-count metrics. Old same-day selection is removed.
+
 ## Project Structure
 
 ```
