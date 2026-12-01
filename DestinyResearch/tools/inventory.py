@@ -18,6 +18,7 @@ import pyarrow.parquet as pq
 
 from config import DATA_ROOT
 from DestinyResearch.data.catalog import products
+from DestinyResearch.data.derived.schemas import TRADES_SCHEMA
 from DestinyResearch.data.paths import (
     DATASETS, parse_date, partition_path, product_config, product_from_contract,
 )
@@ -29,7 +30,7 @@ _LAYERS = (
     "features", "metadata", "audits", "old_normalized", "old_reconstructed",
 )
 _LEGACY = {"old_normalized": "mbo", "old_reconstructed": "mbp1"}
-_ACTIVE = {"normalized": "mbo", "reconstructed": "mbp1"}
+_ACTIVE = {"normalized": "mbo", "reconstructed": "mbp1", "derived/trades": "trades"}
 _GOOD = {"ok", "empty"}
 
 _LAYER_SCHEMA = pa.schema([
@@ -51,6 +52,12 @@ _PARITY_SCHEMA = pa.schema([
     ("provider", pa.string()), ("venue", pa.string()), ("product", pa.string()),
     ("contract", pa.string()), ("partition_date", pa.string()),
     ("mbo_status", pa.string()), ("mbp1_status", pa.string()),
+    ("status", pa.string()),
+])
+_TRADES_PARITY_SCHEMA = pa.schema([
+    ("provider", pa.string()), ("venue", pa.string()), ("product", pa.string()),
+    ("contract", pa.string()), ("partition_date", pa.string()),
+    ("mbo_status", pa.string()), ("trades_status", pa.string()),
     ("status", pa.string()),
 ])
 _LEGACY_SCHEMA = pa.schema([
@@ -93,6 +100,7 @@ class DataInventory:
     parity: pa.Table
     legacy: pa.Table
     issues: pa.Table
+    trades_parity: pa.Table
 
 
 def _relative(root: Path, path: Path) -> str:
@@ -168,6 +176,8 @@ def _expected_schema(dataset: str, rejected: bool) -> pa.Schema:
         return REJECTED_EVENTS_SCHEMA
     if dataset == "mbo":
         return NORMALIZED_MBO_SCHEMA
+    if dataset == "trades":
+        return TRADES_SCHEMA
     # Import only when inspecting MBP-1; do not invoke reconstruction.
     from reconstruction.build_mbp1 import MBP1_SCHEMA
     return MBP1_SCHEMA
@@ -219,10 +229,11 @@ def _metrics(rows: list[dict]) -> dict:
 def inventory(*, data_root: str | Path | None = None) -> DataInventory:
     """Inventory configured data layers without decoding event columns.
 
-    Only MBO and MBP-1 are qualified against the current physical schemas.
-    Legacy Parquet files are checked for readable footers and matching physical
-    keys, not current schema compatibility or content equivalence. Derived
-    layers are counted on disk but not yet registered/validated in V1.
+    MBO, MBP-1 and Trades Only footers are checked against physical schemas.
+    trades_parity describes observed MBO/tape keys and footer validity only;
+    it is not a freshness, lineage or event-level validation result. Other
+    derived datasets are counted on disk only. Legacy files are checked for
+    readable footers and matching keys, not content equivalence.
 
     Missing root raises FileNotFoundError. Missing layers and partial traversal
     are reported; no directory is created, modified, or deleted. Sizes are
@@ -264,8 +275,13 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
                                        file_kind="other", path=_relative(root, path),
                                        bytes=size, status="unclassified_file"))
                 continue
-            if layer in _ACTIVE:
-                row = _inspect(root, layer, _ACTIVE[layer], path, size)
+            # Walk derived/ only once; inspect its registered trades subtree.
+            # Keep layer capacity totals inclusive of future derived datasets.
+            active_layer = layer
+            if layer == "derived" and path.is_relative_to(root / "derived" / "trades"):
+                active_layer = "derived/trades"
+            if active_layer in _ACTIVE:
+                row = _inspect(root, active_layer, _ACTIVE[active_layer], path, size)
                 partitions.append(row)
                 if row["status"] not in _GOOD:
                     _issue(issues, root, path, row["status"], row["error"], "error")
@@ -327,6 +343,19 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
         parity.append(dict(zip(("provider", "venue", "product", "contract", "partition_date"), key),
                            mbo_status=left, mbp1_status=right, status=status))
 
+    trades_parity = []
+    trades = by_dataset["trades"]
+    for key in sorted(mbo.keys() | trades.keys()):
+        left = mbo.get(key, {}).get("status", "missing")
+        right = trades.get(key, {}).get("status", "missing")
+        status = ("trades_only" if left == "missing" else
+                  "mbo_only" if right == "missing" else
+                  "paired" if left in _GOOD and right in _GOOD else "invalid_peer")
+        trades_parity.append(dict(
+            zip(("provider", "venue", "product", "contract", "partition_date"), key),
+            mbo_status=left, trades_status=right, status=status,
+        ))
+
     for row in legacy:
         # Rejected sidecars and unknown layouts have no canonical peer claim.
         if row["file_kind"] != "canonical" or "contract" not in row:
@@ -346,4 +375,5 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
         pa.Table.from_pylist(parity, schema=_PARITY_SCHEMA),
         pa.Table.from_pylist(legacy, schema=_LEGACY_SCHEMA),
         pa.Table.from_pylist(issues, schema=_ISSUE_SCHEMA),
+        pa.Table.from_pylist(trades_parity, schema=_TRADES_PARITY_SCHEMA),
     )
