@@ -22,7 +22,19 @@ from ingestion.schema import NORMALIZED_MBO_SCHEMA
 
 
 class TradesIntegrityError(ValueError):
-    """Staged tape cannot be published."""
+    """Tape cannot be certified or published."""
+
+
+class SourceIntegrityError(TradesIntegrityError):
+    """Source event decoding or source invariants failed during reconciliation."""
+
+
+def _checked_source_batches(source, *, contract, batch_size):
+    """Distinguish source failures from tape defects for the planner."""
+    try:
+        yield from _expected_batches(source, contract=contract, batch_size=batch_size)
+    except (OSError, pa.ArrowException, ValueError, OverflowError) as exc:
+        raise SourceIntegrityError(f"Source validation failed: {exc}") from exc
 
 
 # Explicit independent projection; a shared change to the extractor's field
@@ -194,7 +206,7 @@ def validate_staged_trades(
             raise TradesIntegrityError("Inconsistent expected reconciliation metadata")
 
         result = _compare_streams(
-            _expected_batches(source, contract=contract, batch_size=batch_size),
+            _checked_source_batches(source, contract=contract, batch_size=batch_size),
             _actual_batches(staged, batch_size),
         )
         if (result.trade_count, result.trade_volume) != (expected_count, expected_volume):
