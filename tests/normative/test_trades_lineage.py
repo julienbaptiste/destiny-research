@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from DestinyResearch.data.common.lineage import (
-    GeneratorIdentity, SourceChangedError, assert_source_unchanged,
+    GeneratorIdentity, SourceChangedError, assert_source_unchanged, assert_source_path_unchanged,
     fingerprint_source, resolve_git_identity,
 )
 from DestinyResearch.data.derived.build_trades import _open_trade_source, iter_trade_batches
@@ -278,3 +278,17 @@ def test_integrated_hash_extract_and_count(tmp_path):
         assert s.trade_count == 2 and s.trade_volume == 5
         assert pa.Table.from_batches(batches)["source_row_index"].to_pylist() == [1, 4]
     assert fh.closed
+
+
+
+def test_symlink_replacement_with_same_target_inode_is_rejected(tmp_path):
+    path = _source(tmp_path)
+    moved = path.with_suffix(".backup")
+    with path.open("rb") as fh:
+        fp = fingerprint_source(path, fh, data_root=tmp_path)
+        path.rename(moved)
+        path.symlink_to(moved)
+        with pytest.raises(SourceChangedError):
+            assert_source_unchanged(path, fh, fp)
+    with pytest.raises(SourceChangedError):
+        assert_source_path_unchanged(path, fp)
