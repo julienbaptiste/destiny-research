@@ -81,6 +81,10 @@ Use `import DestinyResearch as dr`, `dr.help()` and `dr.read?` in Jupyter. The g
 
 Causal contract selection: see the [R0.5 roll policy](docs/roll_policy.md) and [diagnostic notebook](notebooks/tests/causal_roll_policy.ipynb). The new selector uses prior completed windows, with volume or trade-count metrics. Old same-day selection is removed.
 
+## Data Management V1 (read-only)
+
+Open `notebooks/data_management.ipynb` from the repository after mounting the configured `DATA_ROOT`. Stop ingestion/reconstruction first. The notebook calls `dr.inventory(data_root=...)` and reports filesystem capacity, apparent bytes per known layer, observed physical product/contract coverage, MBO/MBP-1 key parity, footer/schema/path errors, rejected sidecars and temporary files, plus read-only legacy inventory. Arrow tables contain metadata only; no event columns or full-file hashes are read. Legacy key matches do not establish content equivalence or justify deletion. Derived datasets are counted on disk but not registered until implemented. Empty files are not missing files, and observed physical dates are not trading dates or proof of acquisition completeness. Unknown root entries and skipped links are reported; totals may be partial. Run the synthetic gate with `python -m pytest tests/normative/test_inventory.py -v` and the existing candidate preflight before review.
+
 ## Project Structure
 
 ```
