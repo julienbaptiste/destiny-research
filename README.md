@@ -109,6 +109,37 @@ retain the partition identity and source revision when using them as keys.
 `partition_lineage` inspects the stored UTF-8 Destiny metadata for exactly one
 file, without verifying the source hash or event content.
 
+### Read-only generation planning (RD.5.B.2)
+
+```python
+plan = dr.plan_trades(products=["NIY"], mode="missing")
+plan.summary
+plan.partitions
+plan.issues
+plan.executable
+```
+
+Select exactly one of products, contracts, or all_products=True, optionally
+restricted to a physical date or inclusive range. Exact contract/date
+requests surface missing sources even if neither file exists; other scopes
+use the observed union of MBO and tape keys. Broad discovery reuses the
+metadata-only inventory (including other layers); incomplete traversal of
+normalized/derived blocks the plan conservatively. No file or report is
+written. Empty scopes, blocked rows and unresolved VERIFY decisions make the
+plan nonexecutable. REPORT rows identify invalid existing tapes in missing
+mode and are never overwritten by that mode.
+
+Default verification is quick for missing/force and full for stale. Quick
+checks cannot certify UP_TO_DATE; full verification hashes the source and,
+when matching and compatible, independently compares all tape values,
+order, counts and volume. Unknown access errors, unsafe paths and changed
+snapshots block rather than authorize replacement. Missing/stale source
+contents still require generator checks. Only explicitly compatible version
+triples are accepted; Git commit differences alone do not invalidate data.
+Plans retain source/destination physical identities for future executor
+rechecks. Plans are observations, not locks; stop upstream and competing
+writers. Execution/reporting is a separate RD.5.B.3 gate.
+
 ## Data Management V1 (read-only)
 
 Open `notebooks/data_management.ipynb` from the repository after mounting the configured `DATA_ROOT`. Stop ingestion/reconstruction first. The notebook calls `dr.inventory(data_root=...)` and reports filesystem capacity, apparent bytes per known layer, observed physical product/contract coverage, MBO/MBP-1 key parity, footer/schema/path errors, rejected sidecars and temporary files, plus read-only legacy inventory. Arrow tables contain metadata only; no event columns or full-file hashes are read. Legacy key matches do not establish content equivalence or justify deletion. Trades Only is registered and checked against its physical schema; `trades_parity` reports MBO/tape physical key coverage separately from MBO/MBP-1 parity. Neither footer validity nor paired keys establishes source freshness. Other derived datasets are counted on disk only. Empty files are not missing files, and observed physical dates are not trading dates or proof of acquisition completeness. Unknown root entries and skipped links are reported; totals may be partial. Run the synthetic gate with `python -m pytest tests/normative/test_inventory.py -v` and the existing candidate preflight before review.
