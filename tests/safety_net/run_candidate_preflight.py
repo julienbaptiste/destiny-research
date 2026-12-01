@@ -27,7 +27,7 @@ def _environment_precheck() -> int:
 
     missing = [
         module
-        for module in ("pyarrow", "duckdb", "sortedcontainers")
+        for module in ("pyarrow", "duckdb", "sortedcontainers", "nbformat", "IPython", "pandas")
         if importlib.util.find_spec(module) is None
     ]
     if missing:
@@ -107,6 +107,7 @@ def main() -> int:
                 "tests/normative/test_calendars.py",
                 "tests/normative/test_research_api.py",
                 "tests/normative/test_inventory.py",
+                "tests/normative/test_data_management.py",
                 "tests/normative/test_trades_schema.py",
                 "tests/normative/test_trades_api.py",
                 "tests/normative/test_trades_freshness.py",
