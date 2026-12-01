@@ -24,7 +24,8 @@ from DestinyResearch.data.common.atomic import (
     publish_staged, staged_file,
 )
 from DestinyResearch.data.common.lineage import (
-    SourceFingerprint, assert_source_path_unchanged, assert_source_unchanged,
+    GeneratorIdentity, SourceFingerprint, SourceStat, SourceChangedError,
+    assert_source_path_unchanged, assert_source_unchanged,
     fingerprint_source, resolve_git_identity,
 )
 from DestinyResearch.data.derived.metadata import (
@@ -230,6 +231,45 @@ def _peak_rss_bytes() -> int | None:
         return None
 
 
+class BuildPreconditionError(RuntimeError):
+    """An approved source/destination observation no longer holds."""
+
+
+class GeneratorContextError(RuntimeError):
+    """The qualified Git context cannot be established or has changed."""
+
+
+def partition_snapshot(root: Path, path: Path) -> SourceStat | None:
+    """Observe a canonical regular file, without following partition symlinks."""
+    try:
+        check_partition_path(root, path, allow_missing=False)
+        return SourceStat.from_stat(path.lstat())
+    except FileNotFoundError:
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class BuildPreconditions:
+    source: SourceStat
+    destination: SourceStat | None
+    source_sha256: str | None = None
+
+    def check(self, root: Path, source: Path, destination: Path) -> None:
+        try:
+            if (partition_snapshot(root, source) != self.source
+                    or partition_snapshot(root, destination) != self.destination):
+                raise BuildPreconditionError("Approved partition snapshot changed")
+        except (OSError, ValueError) as exc:
+            raise BuildPreconditionError(f"Cannot recheck approved partition: {exc}") from exc
+
+
+def _qualified_identity() -> GeneratorIdentity:
+    try:
+        return resolve_git_identity(REPO_ROOT, version=TRADES_GENERATOR_VERSION)
+    except (RuntimeError, OSError, ValueError) as exc:
+        raise GeneratorContextError(str(exc)) from exc
+
+
 def build_trades_partition(
     contract: str,
     date: DateLike,
@@ -238,6 +278,8 @@ def build_trades_partition(
     batch_size: int = DEFAULT_BATCH_SIZE,
     compression: str = DEFAULT_COMPRESSION,
     overwrite: bool = False,
+    _expected: BuildPreconditions | None = None,
+    _generator: GeneratorIdentity | None = None,
 ) -> TradesBuildResult:
     """Build and independently validate one physical partition.
 
@@ -264,10 +306,16 @@ def build_trades_partition(
         raise NotADirectoryError(root)
     source_path = partition_path("mbo", contract, day, root)
     destination = trades_partition_path(contract, day, root)
+    if _expected is not None:
+        if overwrite != (_expected.destination is not None):
+            raise BuildPreconditionError("Overwrite authorization differs from approved snapshot")
+        _expected.check(root, source_path, destination)
     check_partition_path(root, source_path, allow_missing=False)
     check_destination(root, destination, overwrite=overwrite)
 
-    generator = resolve_git_identity(REPO_ROOT, version=TRADES_GENERATOR_VERSION)
+    # The orchestrator resolves a run identity once. Standalone calls still
+    # resolve their own identity; every publication checks the live checkout.
+    generator = _generator if _generator is not None else _qualified_identity()
     stats = TradeStatistics()
     timings: dict[str, float] = {}
 
@@ -277,6 +325,13 @@ def build_trades_partition(
         with _open_trade_source(source_path, data_root=root, timings=timings) as (
             source, parquet, fingerprint
         ):
+            if _expected is not None:
+                if fingerprint.stat != _expected.source or (
+                    _expected.source_sha256 is not None
+                    and fingerprint.sha256 != _expected.source_sha256
+                ):
+                    raise BuildPreconditionError("Source revision differs from approved plan")
+                _expected.check(root, source_path, destination)
             source_rows = parquet.metadata.num_rows
             temporary = staging.enter_context(staged_file(
                 root, destination, overwrite=overwrite,
@@ -308,8 +363,8 @@ def build_trades_partition(
             assert_source_unchanged(source_path, source, fingerprint)
         # All handles are closed. Detect ordinary source-path changes since
         # extraction; this check does not replace the no-concurrent-writer rule.
-        if resolve_git_identity(REPO_ROOT, version=TRADES_GENERATOR_VERSION) != generator:
-            raise RuntimeError("Generator Git identity changed during build")
+        if _qualified_identity() != generator:
+            raise GeneratorContextError("Generator Git identity changed during build")
         output_size = temporary.stat().st_size
         peak_rss = _peak_rss_bytes()
         check_partition_path(root, source_path, allow_missing=False)
@@ -325,5 +380,7 @@ def build_trades_partition(
             extraction_write_seconds=write_seconds, validation_seconds=validation_seconds,
             elapsed_seconds=time.perf_counter() - started, peak_rss_bytes=peak_rss,
         )
+        if _expected is not None:
+            _expected.check(root, source_path, destination)
         publish_staged(root, temporary, destination, overwrite=overwrite)
         return result
