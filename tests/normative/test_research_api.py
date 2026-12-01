@@ -45,7 +45,7 @@ def es(tmp_path):
 
 def test_catalog_and_facade(es, capsys):
     root, day, _, _, _ = es
-    assert set(dr.datasets()) == {"mbo", "mbp1"}
+    assert set(dr.datasets()) == {"mbo", "mbp1", "trades"}
     assert dr.products() == sorted(MARKET_CONFIG)
     assert dr.windows("NIY") == ["asia", "us"]
     assert dr.contracts("ES", date=day, data_root=root) == ["ESZ25"]
@@ -166,8 +166,10 @@ def test_missing_file_and_schema_drift(es):
     root, day, interval, _, _ = es
     with pytest.raises(FileNotFoundError):
         dr.read("mbo", "ESZ25", date="2025-10-02", data_root=root)
-    with pytest.raises(ValueError):
+    with pytest.raises(FileNotFoundError):
         dr.read("trades", "ESZ25", date=day, data_root=root)
+    with pytest.raises(ValueError):
+        dr.read("unknown", "ESZ25", date=day, data_root=root)
     with pytest.raises(ValueError):
         dr.read("mbo", "ES", date=day, data_root=root)
     path = partition_path("mbo", "ESZ25", "2025-10-02", root)
