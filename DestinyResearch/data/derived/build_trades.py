@@ -1,20 +1,23 @@
 """Single-partition MBO -> Trades Only generator.
 
-RD.5.A.1-A.2 establish the interface, path resolution and streaming extraction.
-Lineage and failure-atomic publication must be implemented and qualified
-before the public build entry point can generate any files.
+RD.5.A.1-A.3 establish the interface, path resolution, streaming extraction
+and lineage. Failure-atomic publication must be implemented and qualified
+before the build entry point can generate any files.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date as Date
 from pathlib import Path
-from typing import Iterable, Iterator, Mapping
+from typing import BinaryIO, Iterable, Iterator, Mapping
 
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from DestinyResearch.data.common.lineage import SourceFingerprint, fingerprint_source
+from DestinyResearch.data.derived.metadata import TradeStatistics
 from DestinyResearch.data.paths import (
     DateLike, RootLike, parse_date, partition_path, product_config,
     product_from_contract, trades_partition_path,
@@ -117,11 +120,32 @@ def _extract_trade_batches(
         )
 
 
+@contextmanager
+def _open_trade_source(
+    source_path: Path, *, data_root: Path,
+) -> Iterator[tuple[BinaryIO, pq.ParquetFile, SourceFingerprint]]:
+    """Hash and open Parquet on the same descriptor without reopening the path.
+
+    The caller must check source stability after extraction/verification and
+    immediately before publication, while this context is still open.
+    No publication or source mutation takes place in this helper.
+    """
+    with source_path.open("rb") as source:
+        fingerprint = fingerprint_source(source_path, source, data_root=data_root)
+        parquet = pq.ParquetFile(source)
+        try:
+            _check_source_schema(parquet.schema_arrow)
+            yield source, parquet, fingerprint
+        finally:
+            parquet.close()
+
+
 def iter_trade_batches(
     parquet: pq.ParquetFile,
     *,
     contract: str,
     batch_size: int = DEFAULT_BATCH_SIZE,
+    stats: TradeStatistics | None = None,
 ) -> Iterator[pa.RecordBatch]:
     """Read a canonical MBO file sequentially and yield Trades Only batches.
 
@@ -129,11 +153,14 @@ def iter_trade_batches(
     partition path and keep the source immutable. All 16 source columns are
     required; no predicate pushdown is allowed before physical row indexing.
     The returned iterator may yield no batches for a valid empty/zero-trade file.
+    Optional statistics are incremented before yielding each retained batch.
+    They are partial until the iterator is exhausted without error; discard
+    them on failure. Pass a fresh accumulator for each source partition.
     """
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch_size must be a positive integer")
     _check_source_schema(parquet.schema_arrow)
-    yield from _extract_trade_batches(
+    for batch in _extract_trade_batches(
         parquet.iter_batches(
             batch_size=batch_size,
             columns=NORMALIZED_MBO_SCHEMA.names,
@@ -141,7 +168,10 @@ def iter_trade_batches(
         ),
         contract=contract,
         source_row_count=parquet.metadata.num_rows,
-    )
+    ):
+        if stats is not None:
+            stats.update(batch)
+        yield batch
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +228,6 @@ def build_trades_partition(
     trades_partition_path(contract, day, data_root)
 
     raise NotImplementedError(
-        "RD.5.A.1-A.2 define the interface and extraction; "
-        "lineage and validated publication are pending RD.5.A.3-A.4"
+        "RD.5.A.1-A.3 define the interface, extraction and lineage; "
+        "validated publication is pending RD.5.A.4"
     )
