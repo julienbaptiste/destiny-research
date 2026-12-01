@@ -9,6 +9,7 @@ import pyarrow.parquet as pq
 
 from ingestion.research_windows import research_intervals
 from ingestion.sessions import SessionInterval
+from .derived.schemas import TRADES_SCHEMA
 from .filters import arrow_predicate
 from .paths import Dataset, DateLike, RootLike, dataset_spec, parse_date, partition_files, partition_path, product_from_contract
 
@@ -25,7 +26,7 @@ def scan(
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1"}
+    dataset : {"mbo", "mbp1", "trades"}
         Implemented data product (see datasets()).
     contract : str
         Explicit canonical contract; no automatic roll or front selection.
@@ -55,7 +56,10 @@ def scan(
     pyarrow.RecordBatchReader
         Native scanner reader. Close it (or use a with block) when done.
         No global chronological sort is performed; physical scan order is
-        not a causal replay contract across files.
+        not a causal replay contract across files. Trades Only returns the
+        canonical fields without partition-local lineage; source_row_index
+        resets in each file. Use partition_lineage() for an explicit partition.
+        Reading checks schema, not freshness or source-to-tape parity.
 
     Raises
     ------
@@ -103,10 +107,19 @@ def scan(
         predicate = window_filter if predicate is None else predicate & window_filter
     # Inspect only footers: reject schema drift instead of silently coercing.
     paths = [str(p) for _, p in selected]
-    schema = pq.read_schema(paths[0])
-    for path in paths[1:]:
-        if not schema.equals(pq.read_schema(path), check_metadata=False):
-            raise ValueError(f"Inconsistent Arrow schema: {path}")
+    if dataset == "trades":
+        # Validate even a single file against V1, not just against its peers.
+        # Use the canonical schema without partition-local lineage metadata.
+        # A multi-file table must never inherit the first file's fingerprint.
+        schema = TRADES_SCHEMA
+        for path in paths:
+            if not schema.equals(pq.read_schema(path), check_metadata=False):
+                raise ValueError(f"Inconsistent Trades Only Arrow schema: {path}")
+    else:
+        schema = pq.read_schema(paths[0])
+        for path in paths[1:]:
+            if not schema.equals(pq.read_schema(path), check_metadata=False):
+                raise ValueError(f"Inconsistent Arrow schema: {path}")
     if columns is not None:
         if isinstance(columns, str) or not columns or len(set(columns)) != len(columns):
             raise ValueError("columns must be a nonempty sequence of unique names")
@@ -135,7 +148,7 @@ def read(
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1"}
+    dataset : {"mbo", "mbp1", "trades"}
         Implemented data product (see datasets()).
     contract : str
         Explicit canonical contract; no automatic roll or front selection.
@@ -163,7 +176,10 @@ def read(
     Returns
     -------
     pyarrow.Table
-        All selected rows in memory; use scan() for large requests.
+        All selected rows in memory; use scan() for large requests. Trades
+        Only uses the canonical schema without partition-local metadata. A
+        source_row_index is meaningful only with its physical partition and
+        source revision; no automatic partition identifier is added.
 
     Examples
     --------
