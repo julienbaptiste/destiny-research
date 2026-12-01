@@ -97,7 +97,7 @@ def _extract_trade_batches(
     product = product_from_contract(contract)
     cfg = product_config(product)
     identity = {"venue": cfg["exchange"], "product": product, "contract": contract}
-    if type(source_row_count) is not int or not 0 <= source_row_count <= _UINT64_MAX + 1:
+    if type(source_row_count) is not int or not 0 <= source_row_count <= _UINT64_MAX:
         raise ValueError("Invalid source row count for uint64 row indices")
 
     offset = 0
@@ -149,7 +149,9 @@ def _open_trade_source(
         fingerprint = fingerprint_source(source_path, source, data_root=data_root)
         if timings is not None:
             timings["fingerprint_seconds"] = time.perf_counter() - start
-        with close_preserving_error(pq.ParquetFile(source)) as parquet:
+        with close_preserving_error(pq.ParquetFile(
+            source, page_checksum_verification=True,
+        )) as parquet:
             _check_source_schema(parquet.schema_arrow)
             yield source, parquet, fingerprint
 
@@ -245,6 +247,8 @@ def build_trades_partition(
     This entry point remains internal until the RD.5.B API integration.
     elapsed_seconds measures work through final prepublication checks, excluding
     the final rename. Empty valid sources produce a fully typed empty tape.
+    Run from a fresh Python process in the checked-out Research environment;
+    Git cannot establish the provenance of stale modules cached in a notebook.
     """
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch_size must be a positive integer")
