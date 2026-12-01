@@ -1,5 +1,4 @@
 """Normative footer, revision, compatibility and reconciliation decisions."""
-from dataclasses import replace
 import hashlib
 import importlib
 import os
@@ -31,7 +30,8 @@ def pair(tmp_path, monkeypatch):
                  size=i+1, order_id=i, flags=0, norm_flags=0, sequence=i,
                  subsequence=0, publisher_id=1, instrument_id=2)
             for i, action in enumerate(("ADD", "TRADE", "TRADE"))]
-    pq.write_table(pa.Table.from_pylist(rows, schema=NORMALIZED_MBO_SCHEMA), source)
+    pq.write_table(pa.Table.from_pylist(rows, schema=NORMALIZED_MBO_SCHEMA), source,
+                   compression="NONE", use_dictionary=["venue", "product", "contract", "action", "side"])
     result = builder.build_trades_partition(CONTRACT, DAY, data_root=tmp_path)
     return source, result.destination_path
 
@@ -86,15 +86,23 @@ def test_mtime_difference_is_not_staleness(tmp_path, pair):
 def test_changed_hash_same_size_and_mtime(tmp_path, pair):
     source, _ = pair
     info = source.stat()
-    # Append a byte before the Parquet footer while preserving a readable file
-    # by rewriting a fixed-width value in an uncompressed page instead.
-    # An independently valid new Parquet revision is sufficient for the hash
-    # check; pad neither source nor footer. Keep the original mtime.
-    with pq.ParquetFile(source) as reader:
-        rows = reader.read().to_pylist()
-    rows[1]["price"] += 1
-    pq.write_table(pa.Table.from_pylist(rows, schema=NORMALIZED_MBO_SCHEMA), source)
+    # Change a byte in the uncompressed fixed-width price page, retaining the
+    # footer, file length and mtime. The physical hash must still differ.
+    price = pq.read_metadata(source).row_group(0).column(
+        NORMALIZED_MBO_SCHEMA.get_field_index("price")
+    )
+    assert price.dictionary_page_offset is None
+    position = price.data_page_offset + price.total_compressed_size - 1
+    with source.open("r+b") as fh:
+        fh.seek(position)
+        old = fh.read(1)
+        assert len(old) == 1
+        fh.seek(position)
+        fh.write(bytes([old[0] ^ 1]))
     os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert source.stat().st_size == info.st_size
+    assert source.stat().st_mtime_ns == info.st_mtime_ns
+    assert _inspect(tmp_path).reason_code == "HASH_NOT_VERIFIED"
     assert _inspect(tmp_path).freshness == "UNVERIFIED"
     assert _inspect(tmp_path, True).freshness == "STALE"
 
@@ -212,3 +220,18 @@ def test_destination_symlink_blocks(tmp_path, pair):
     dest.symlink_to(pair[0])
     result = _inspect(tmp_path)
     assert result.blocked and result.reason_code == "DESTINATION_PATH_ERROR"
+
+
+@pytest.mark.parametrize("mode,verification,expected", [
+    ("missing", None, "SKIP"), ("stale", None, "SKIP"),
+    ("stale", "quick", "VERIFY"), ("force", None, "REBUILD"),
+])
+def test_planner_integration_with_existing_tape(tmp_path, pair, mode, verification, expected):
+    import DestinyResearch as dr
+
+    plan = dr.plan_trades(contracts=[CONTRACT], date=DAY, mode=mode,
+                          verification=verification, data_root=tmp_path)
+    assert plan.partitions["action"].to_pylist() == [expected]
+    assert plan.executable == (expected != "VERIFY")
+    if mode == "stale" and verification is None:
+        assert plan.partitions["freshness"].to_pylist() == ["UP_TO_DATE"]
