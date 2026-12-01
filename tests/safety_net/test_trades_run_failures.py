@@ -171,3 +171,28 @@ def test_audit_symlink_refused_before_any_publication(corpus, tmp_path):
         _execute(corpus)
     assert not (corpus / "derived").exists()
     assert not list(elsewhere.iterdir())
+
+
+def test_start_journal_failure_does_not_attempt_partition(corpus, monkeypatch):
+    def fail(self, event):
+        raise OSError("journal unavailable before build")
+
+    monkeypatch.setattr(AuditJournal, "append", fail)
+    report = _execute(corpus)
+    assert report.status == "AUDIT_FAILED"
+    assert _outcomes(report) == ["NOT_RUN"] * 3
+    assert not (corpus / "derived").exists()
+
+
+def test_metrics_failure_after_publication_is_separate_from_data_failure(corpus, monkeypatch):
+    def fail(result):
+        raise ValueError("injected metrics error")
+
+    monkeypatch.setattr(execution, "_published", fail)
+    report = _execute(corpus)
+    assert report.status == "AUDIT_FAILED"
+    assert _outcomes(report) == ["PUBLISHED", "NOT_RUN", "NOT_RUN"]
+    assert not report.summary["metrics_complete"]
+    assert report.summary["published_with_metrics"] == 0
+    assert report.summary["source_events_per_second"] is None
+    assert partition_path("trades", CONTRACT, DAYS[0], corpus).is_file()
