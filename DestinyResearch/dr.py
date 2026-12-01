@@ -6,6 +6,8 @@ this facade. Use help() or the docstring of an individual function to explore.
 from DestinyResearch.data.catalog import contracts, dates, datasets, products, windows
 from DestinyResearch.data.readers import read, scan
 from DestinyResearch.data.contracts import get_front_contract, futures_month_codes
+from DestinyResearch.data.liquidity import get_contract_liquidity
+from DestinyResearch.data.roll import get_roll_schedule
 from DestinyResearch.data.filters import filter_window, with_datetime
 from DestinyResearch.analytics.statistics import get_contract_stats, get_product_stats, get_cross_market_summary
 from DestinyResearch.tools.diagnostics import schema, get_info, show_info, overview, help, to_df
@@ -13,7 +15,7 @@ from DestinyResearch.tools.diagnostics import schema, get_info, show_info, overv
 __all__ = [
     "datasets", "products", "contracts", "dates", "windows",
     "read", "scan", "filter_window", "with_datetime",
-    "get_front_contract", "futures_month_codes",
+    "get_front_contract", "get_roll_schedule", "get_contract_liquidity", "futures_month_codes",
     "get_contract_stats", "get_product_stats", "get_cross_market_summary",
     "schema", "get_info", "show_info", "overview", "help", "to_df",
 ]

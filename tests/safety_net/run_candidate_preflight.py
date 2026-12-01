@@ -104,6 +104,7 @@ def main() -> int:
                 "tests/normative/test_sessions.py",
                 "tests/normative/test_calendars.py",
                 "tests/normative/test_research_api.py",
+                "tests/normative/test_roll.py",
                 "tests/audit/test_temporal_partitions.py",
                 "-v",
             ],

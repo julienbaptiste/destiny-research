@@ -176,9 +176,9 @@ def test_missing_file_and_schema_drift(es):
         dr.read("mbo", "ESZ25", start=day, end="2025-10-02", data_root=root)
 
 
-def test_legacy_front_selection_explicit(es):
+def test_front_selection_requires_prior_history(es):
     root, day, _, _, _ = es
-    with pytest.warns(RuntimeWarning, match="not ex-ante"):
-        assert dr.get_front_contract("ES", day.isoformat(), method="volume", data_root=root) == "ESZ25"
-    with pytest.raises(ValueError):
-        dr.get_front_contract("ES", day.isoformat(), method="unknown", data_root=root)
+    with pytest.raises(ValueError, match="unavailable"):
+        dr.get_front_contract("ES", day, data_root=root)
+    with pytest.raises(ValueError, match="metric"):
+        dr.get_front_contract("ES", day, metric="unknown", data_root=root)

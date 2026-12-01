@@ -101,7 +101,11 @@ def help() -> None:
   get_info("ES") / show_info("ES") / overview()
   futures_month_codes()
   with_datetime(table) / to_df(table)
-  get_front_contract(..., method="volume")  Legacy, NON-CAUSAL
+  get_front_contract("NIY", "2025-06-16", window="asia")
+  get_roll_schedule("NIY", "2025-06-16", "2025-06-20", window="asia")
+  get_contract_liquidity("NIY", "2025-06-16", window="asia")
+  Roll functions use scheduled trading dates, prior-window information and
+  metric="volume" (default) or "n_trades"; reference="exchange" is optional.
 Use Python's help(dr.read) or dr.read? in Jupyter for the full signature.
 Dates are physical partition labels. Use absolute UTC ns bounds for time queries.
 """)

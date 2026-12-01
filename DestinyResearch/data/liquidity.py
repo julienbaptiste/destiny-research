@@ -107,7 +107,7 @@ def aggregate_liquidity(product: str, intervals: tuple[SessionInterval, ...],
     # TRADE is the only print action; never double-count FILL or CANCEL.
     excluded = int(Flags.F_SNAPSHOT | Flags.F_BAD_TS_RECV)
     sql = f"""
-        SELECT COALESCE(SUM(CAST(size AS UHUGEINT)), 0), COUNT(*)
+        SELECT COALESCE(SUM(CAST(size AS HUGEINT)), 0), COUNT(*)
         FROM read_parquet(?, hive_partitioning=false)
         WHERE action = 'TRADE' AND ({predicate})
           AND (CAST(flags AS INTEGER) & {excluded}) = 0
