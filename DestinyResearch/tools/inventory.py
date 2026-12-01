@@ -54,7 +54,8 @@ _PARITY_SCHEMA = pa.schema([
     ("status", pa.string()),
 ])
 _LEGACY_SCHEMA = pa.schema([
-    ("layer", pa.string()), ("dataset", pa.string()), ("path", pa.string()),
+    ("layer", pa.string()), ("dataset", pa.string()), ("file_kind", pa.string()),
+    ("path", pa.string()),
     ("provider", pa.string()), ("venue", pa.string()), ("product", pa.string()),
     ("contract", pa.string()), ("partition_date", pa.string()),
     ("bytes", pa.int64()), ("n_rows", pa.int64()), ("status", pa.string()),
@@ -257,8 +258,11 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
             if path.name.endswith(".tmp"):
                 _issue(issues, root, path, "temporary_file",
                        "Staging file observed; do not delete while a writer may be active")
-                continue
-            if path.suffix != ".parquet":
+            if path.suffix != ".parquet" or path.name.endswith(".tmp"):
+                if layer in _LEGACY:
+                    legacy.append(dict(layer=layer, dataset=_LEGACY[layer],
+                                       file_kind="other", path=_relative(root, path),
+                                       bytes=size, status="unclassified_file"))
                 continue
             if layer in _ACTIVE:
                 row = _inspect(root, layer, _ACTIVE[layer], path, size)
@@ -294,6 +298,10 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
         by_dataset[dataset][_key(row)] = row
         by_product[(dataset, row["product"])].append(row)
         by_contract[(dataset, row["product"], row["contract"])].append(row)
+
+    if not any(by_dataset.values()):
+        _issue(issues, root, root, "no_canonical_partitions",
+               "No canonical physical keys observed; verify the data root and mount")
 
     coverage, contract_coverage = [], []
     for dataset in by_dataset:
