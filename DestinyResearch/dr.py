@@ -11,7 +11,7 @@ from DestinyResearch.data.roll import get_roll_schedule
 from DestinyResearch.data.filters import filter_window, with_datetime
 from DestinyResearch.analytics.statistics import get_contract_stats, get_product_stats, get_cross_market_summary
 from DestinyResearch.tools.inventory import inventory, DataInventory
-from DestinyResearch.tools.diagnostics import schema, get_info, show_info, overview, help, to_df
+from DestinyResearch.tools.diagnostics import schema, partition_lineage, get_info, show_info, overview, help, to_df
 
 __all__ = [
     "datasets", "products", "contracts", "dates", "windows",
@@ -19,5 +19,5 @@ __all__ = [
     "get_front_contract", "get_roll_schedule", "get_contract_liquidity", "futures_month_codes",
     "get_contract_stats", "get_product_stats", "get_cross_market_summary",
     "inventory", "DataInventory",
-    "schema", "get_info", "show_info", "overview", "help", "to_df",
+    "schema", "partition_lineage", "get_info", "show_info", "overview", "help", "to_df",
 ]
