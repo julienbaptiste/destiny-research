@@ -154,7 +154,7 @@ def execute_trades_plan(
     if codec in ("none", "uncompressed"):
         compression = "NONE"
     else:
-        if not pa.Codec.is_available(codec):
+        if codec not in ("snappy", "gzip", "brotli", "zstd", "lz4") or not pa.Codec.is_available(codec):
             raise ValueError(f"Unavailable compression codec: {compression}")
         compression = codec
     started = time.perf_counter()
@@ -219,6 +219,7 @@ def execute_trades_plan(
                     except Exception as recheck:
                         systemic = True
                         record["detail"] += f"; recheck failed: {recheck}"
+                        record["reason_code"] = _failure(recheck)[0]
                 if systemic or on_error == "stop":
                     status, stop_reason = "STOPPED", record["reason_code"]
             record["ended_at_utc"] = utc_now()
@@ -259,8 +260,8 @@ def execute_trades_plan(
     finally:
         try:
             journal.close()
-        except Exception as exc:
-            audit_errors.append(f"Cannot close journal: {exc}")
+        except (Exception, KeyboardInterrupt) as exc:
+            audit_errors.append(f"Cannot close journal: {type(exc).__name__}: {exc}")
 
     # Consolidate after the run. Do not retry publication or change data if
     # final audit writing fails. The in-memory report records that failure.
@@ -274,14 +275,14 @@ def execute_trades_plan(
         summary["peak_rss_bytes"] = max(peak, summary["peak_rss_bytes"] or 0)
     try:
         journal.write_partitions(table)
-    except Exception as exc:
-        audit_errors.append(f"Cannot write partitions.parquet: {exc}")
+    except (Exception, KeyboardInterrupt) as exc:
+        audit_errors.append(f"Cannot write partitions.parquet: {type(exc).__name__}: {exc}")
     summary.update(status="AUDIT_FAILED" if audit_errors else status,
                    audit_errors=list(audit_errors))
     try:
         journal.write_summary(summary)
-    except Exception as exc:
-        audit_errors.append(f"Cannot write summary.json: {exc}")
+    except (Exception, KeyboardInterrupt) as exc:
+        audit_errors.append(f"Cannot write summary.json: {type(exc).__name__}: {exc}")
         summary.update(status="AUDIT_FAILED", audit_errors=list(audit_errors))
     return GenerationReport(run_id, plan.plan_id, journal.directory, summary["status"],
                             summary, table, tuple(audit_errors))
