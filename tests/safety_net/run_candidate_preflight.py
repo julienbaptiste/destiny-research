@@ -107,6 +107,7 @@ def main() -> int:
                 "tests/normative/test_research_api.py",
                 "tests/normative/test_inventory.py",
                 "tests/normative/test_trades_schema.py",
+                "tests/normative/test_trades_api.py",
                 "tests/normative/test_trades_extraction.py",
                 "tests/normative/test_trades_lineage.py",
                 "tests/normative/test_trades_validation.py",
