@@ -73,6 +73,16 @@ def assert_source_unchanged(path: Path, source: BinaryIO,
     _assert_stat_unchanged(Path(path), source, fingerprint.stat)
 
 
+def assert_source_path_unchanged(path: Path, fingerprint: SourceFingerprint) -> None:
+    """Recheck the source path after reader closure, immediately before publish."""
+    try:
+        current = SourceStat.from_stat(Path(path).lstat())
+    except (OSError, ValueError) as exc:
+        raise SourceChangedError(f"Cannot verify source identity: {path}") from exc
+    if current != fingerprint.stat:
+        raise SourceChangedError(f"Source changed or was replaced: {path}")
+
+
 def fingerprint_source(
     path: Path,
     source: BinaryIO,
