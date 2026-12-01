@@ -55,7 +55,10 @@ def close_preserving_error(resource) -> Iterator:
         try:
             resource.close()
         except BaseException:
-            log.debug("Ignoring secondary resource close error", exc_info=True)
+            try:
+                log.debug("Ignoring secondary resource close error", exc_info=True)
+            except Exception:
+                pass
         raise
     else:
         resource.close()
@@ -70,10 +73,10 @@ def staged_file(root: Path, destination: Path, *, overwrite: bool) -> Iterator[P
     temporary = None
     try:
         # Keep the canonical destination untouched until explicit publish.
-        with tempfile.NamedTemporaryFile(
+        with close_preserving_error(tempfile.NamedTemporaryFile(
             dir=destination.parent, prefix=f".{destination.name}.",
             suffix=".tmp", delete=False,
-        ) as handle:
+        )) as handle:
             temporary = Path(handle.name)
         yield temporary
     finally:
@@ -81,7 +84,12 @@ def staged_file(root: Path, destination: Path, *, overwrite: bool) -> Iterator[P
             try:
                 temporary.unlink(missing_ok=True)
             except OSError:
-                log.warning("Unable to clean staged file %s", temporary, exc_info=True)
+                # A logging handler failure must not mask a build failure or
+                # turn an already-published partition into a reported failure.
+                try:
+                    log.warning("Unable to clean staged file %s", temporary, exc_info=True)
+                except Exception:
+                    pass
 
 
 def publish_staged(root: Path, temporary: Path, destination: Path,
