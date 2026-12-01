@@ -81,9 +81,37 @@ Use `import DestinyResearch as dr`, `dr.help()` and `dr.read?` in Jupyter. The g
 
 Causal contract selection: see the [R0.5 roll policy](docs/roll_policy.md) and [diagnostic notebook](notebooks/tests/causal_roll_policy.ipynb). The new selector uses prior completed windows, with volume or trade-count metrics. Old same-day selection is removed.
 
+## Trades Only — Research API
+
+Trades Only is the exhaustive canonical MBO TRADE projection with 13 non-nullable
+fields, fixed-point integer price (scale 1e9), original clocks and flags, and
+physical `source_row_index`. Catalog registration is not a claim of historical
+materialization or freshness. The core generator is qualified on synthetic
+fixtures; real-data qualification and corpus generation remain gated.
+
+```python
+import DestinyResearch as dr
+
+dr.contracts("NIY", dataset="trades")
+dr.dates("NIYU25", dataset="trades")
+# Requires an existing generated partition.
+trades = dr.read("trades", "NIYU25", date="2025-06-16",
+                 columns=["ts_event", "price", "size", "side"])
+lineage = dr.partition_lineage("trades", "NIYU25", "2025-06-16")
+```
+
+Use `dr.scan("trades", ...)` for bounded-batch reads. The same physical-date,
+receive-clock and Research-window filters apply as for MBO. No implicit
+eligibility filtering, rolling, sorting or price conversion. Reads check the
+canonical Arrow schema, not freshness; partition-local footer metadata is not
+propagated to read/scan results. Source indices reset per physical partition:
+retain the partition identity and source revision when using them as keys.
+`partition_lineage` inspects the stored UTF-8 Destiny metadata for exactly one
+file, without verifying the source hash or event content.
+
 ## Data Management V1 (read-only)
 
-Open `notebooks/data_management.ipynb` from the repository after mounting the configured `DATA_ROOT`. Stop ingestion/reconstruction first. The notebook calls `dr.inventory(data_root=...)` and reports filesystem capacity, apparent bytes per known layer, observed physical product/contract coverage, MBO/MBP-1 key parity, footer/schema/path errors, rejected sidecars and temporary files, plus read-only legacy inventory. Arrow tables contain metadata only; no event columns or full-file hashes are read. Legacy key matches do not establish content equivalence or justify deletion. Derived datasets are counted on disk but not registered until implemented. Empty files are not missing files, and observed physical dates are not trading dates or proof of acquisition completeness. Unknown root entries and skipped links are reported; totals may be partial. Run the synthetic gate with `python -m pytest tests/normative/test_inventory.py -v` and the existing candidate preflight before review.
+Open `notebooks/data_management.ipynb` from the repository after mounting the configured `DATA_ROOT`. Stop ingestion/reconstruction first. The notebook calls `dr.inventory(data_root=...)` and reports filesystem capacity, apparent bytes per known layer, observed physical product/contract coverage, MBO/MBP-1 key parity, footer/schema/path errors, rejected sidecars and temporary files, plus read-only legacy inventory. Arrow tables contain metadata only; no event columns or full-file hashes are read. Legacy key matches do not establish content equivalence or justify deletion. Trades Only is registered and checked against its physical schema; `trades_parity` reports MBO/tape physical key coverage separately from MBO/MBP-1 parity. Neither footer validity nor paired keys establishes source freshness. Other derived datasets are counted on disk only. Empty files are not missing files, and observed physical dates are not trading dates or proof of acquisition completeness. Unknown root entries and skipped links are reported; totals may be partial. Run the synthetic gate with `python -m pytest tests/normative/test_inventory.py -v` and the existing candidate preflight before review.
 
 ## Project Structure
 
