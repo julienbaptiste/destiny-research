@@ -32,6 +32,9 @@ DATASETS = MappingProxyType({
     "mbp1": DatasetSpec("reconstructed", "mbp1", "Atomic top-of-book snapshots"),
 })
 
+# Physical layout is reserved before the public reader/catalog integration.
+_TRADES_SPEC = DatasetSpec("derived/trades", "trades", "Canonical trade prints")
+
 
 def dataset_spec(dataset: str) -> DatasetSpec:
     try:
@@ -70,21 +73,38 @@ def product_from_contract(contract: str) -> str:
     raise ValueError(f"Unknown canonical contract {contract!r}; pass an explicit contract")
 
 
-def product_dir(dataset: str, product: str, data_root: RootLike = None) -> Path:
-    spec = dataset_spec(dataset)
+def _product_dir_for_spec(spec: DatasetSpec, product: str, data_root: RootLike) -> Path:
+    """Resolve the same physical identity for registered and reserved layouts."""
     cfg = product_config(product)
     root = Path(data_root) if data_root is not None else DATA_ROOT
     return (root / spec.layer / f"provider={cfg['provider']}" /
             f"venue={cfg['exchange']}" / f"product={product}")
 
 
+def product_dir(dataset: str, product: str, data_root: RootLike = None) -> Path:
+    return _product_dir_for_spec(dataset_spec(dataset), product, data_root)
+
+
+def _partition_path_for_spec(spec: DatasetSpec, contract: str, day: date,
+                             data_root: RootLike) -> Path:
+    return (_product_dir_for_spec(spec, product_from_contract(contract), data_root) /
+            f"contract={contract}" / f"year={day.year:04d}" / f"month={day.month:02d}" /
+            f"{contract}_{day:%Y%m%d}_{spec.suffix}.parquet")
+
+
 def partition_path(dataset: str, contract: str, day: DateLike, data_root: RootLike = None) -> Path:
     """Build the exact physical partition path without reading data."""
     d = parse_date(day)
-    spec = dataset_spec(dataset)
-    return (product_dir(dataset, product_from_contract(contract), data_root) /
-            f"contract={contract}" / f"year={d.year:04d}" / f"month={d.month:02d}" /
-            f"{contract}_{d:%Y%m%d}_{spec.suffix}.parquet")
+    return _partition_path_for_spec(dataset_spec(dataset), contract, d, data_root)
+
+
+def trades_partition_path(contract: str, day: DateLike, data_root: RootLike = None) -> Path:
+    """Resolve a Trades Only destination without I/O or public registration.
+
+    RD.5.A uses the reserved layout; RD.5.B will register the same DatasetSpec.
+    Dates are source physical labels, never inferred trading dates.
+    """
+    return _partition_path_for_spec(_TRADES_SPEC, contract, parse_date(day), data_root)
 
 
 def partition_files(dataset: str, contract: str, data_root: RootLike = None) -> list[tuple[date, Path]]:
