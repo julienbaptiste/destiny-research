@@ -1,23 +1,36 @@
 """Single-partition MBO -> Trades Only generator.
 
-RD.5.A.1-A.3 establish the interface, path resolution, streaming extraction
-and lineage. Failure-atomic publication must be implemented and qualified
-before the build entry point can generate any files.
+Sequential bounded-memory extraction, exact independent readback validation,
+and same-filesystem atomic publication. Corpus orchestration belongs in RD.5.B.
+Upstream normalization and concurrent destination writers must remain stopped.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import date as Date
+from datetime import date as Date, datetime, timezone
 from pathlib import Path
+import sys
+import time
 from typing import BinaryIO, Iterable, Iterator, Mapping
 
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from DestinyResearch.data.common.lineage import SourceFingerprint, fingerprint_source
-from DestinyResearch.data.derived.metadata import TradeStatistics
+from config import DATA_ROOT, REPO_ROOT
+from DestinyResearch.data.common.atomic import (
+    check_destination, check_partition_path, close_preserving_error,
+    publish_staged, staged_file,
+)
+from DestinyResearch.data.common.lineage import (
+    SourceFingerprint, assert_source_path_unchanged, assert_source_unchanged,
+    fingerprint_source, resolve_git_identity,
+)
+from DestinyResearch.data.derived.metadata import (
+    TRADES_GENERATOR_VERSION, TradeStatistics, trades_footer_metadata,
+)
+from DestinyResearch.data.derived.validation import validate_staged_trades
 from DestinyResearch.data.paths import (
     DateLike, RootLike, parse_date, partition_path, product_config,
     product_from_contract, trades_partition_path,
@@ -123,21 +136,22 @@ def _extract_trade_batches(
 @contextmanager
 def _open_trade_source(
     source_path: Path, *, data_root: Path,
+    timings: dict[str, float] | None = None,
 ) -> Iterator[tuple[BinaryIO, pq.ParquetFile, SourceFingerprint]]:
     """Hash and open Parquet on the same descriptor without reopening the path.
 
     The caller must check source stability after extraction/verification and
-    immediately before publication, while this context is still open.
+    before closing this context, and recheck the path after closure.
     No publication or source mutation takes place in this helper.
     """
-    with source_path.open("rb") as source:
+    with close_preserving_error(source_path.open("rb")) as source:
+        start = time.perf_counter()
         fingerprint = fingerprint_source(source_path, source, data_root=data_root)
-        parquet = pq.ParquetFile(source)
-        try:
+        if timings is not None:
+            timings["fingerprint_seconds"] = time.perf_counter() - start
+        with close_preserving_error(pq.ParquetFile(source)) as parquet:
             _check_source_schema(parquet.schema_arrow)
             yield source, parquet, fingerprint
-        finally:
-            parquet.close()
 
 
 def iter_trade_batches(
@@ -195,8 +209,23 @@ class TradesBuildResult:
     source_mtime_ns: int
     output_size_bytes: int
     quality_counters: Mapping[str, int]
+    fingerprint_seconds: float
+    extraction_write_seconds: float
+    validation_seconds: float
     elapsed_seconds: float
     peak_rss_bytes: int | None
+
+
+def _peak_rss_bytes() -> int | None:
+    """Process lifetime high-water RSS; Linux reports KiB, macOS bytes."""
+    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+        return None
+    try:
+        import resource
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return int(rss if sys.platform == "darwin" else rss * 1024)
+    except (ImportError, OSError, ValueError):
+        return None
 
 
 def build_trades_partition(
@@ -208,12 +237,14 @@ def build_trades_partition(
     compression: str = DEFAULT_COMPRESSION,
     overwrite: bool = False,
 ) -> TradesBuildResult:
-    """Build one physical partition (interface reserved in RD.5.A.1).
+    """Build and independently validate one physical partition.
 
-    A complete implementation must reject missing/invalid sources, protect
-    existing outputs unless overwrite is explicitly enabled, and validate a
-    staged file before publication. This entry point is not exposed via dr.
-    It currently fails closed without reading or writing any dataset.
+    A clean Research checkout and immutable source are required. The canonical
+    destination is untouched until all checks and handle closes succeed.
+    Overwrite authorizes replacement only; it never bypasses validation.
+    This entry point remains internal until the RD.5.B API integration.
+    elapsed_seconds measures work through final prepublication checks, excluding
+    the final rename. Empty valid sources produce a fully typed empty tape.
     """
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch_size must be a positive integer")
@@ -222,12 +253,73 @@ def build_trades_partition(
     if type(overwrite) is not bool:
         raise TypeError("overwrite must be a bool")
 
+    started = time.perf_counter()
     day = parse_date(date)
-    # Reuse the canonical path resolver; this step performs no filesystem I/O.
-    partition_path("mbo", contract, day, data_root)
-    trades_partition_path(contract, day, data_root)
+    root = Path(data_root if data_root is not None else DATA_ROOT).resolve(strict=True)
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    source_path = partition_path("mbo", contract, day, root)
+    destination = trades_partition_path(contract, day, root)
+    check_partition_path(root, source_path, allow_missing=False)
+    check_destination(root, destination, overwrite=overwrite)
 
-    raise NotImplementedError(
-        "RD.5.A.1-A.3 define the interface, extraction and lineage; "
-        "validated publication is pending RD.5.A.4"
-    )
+    generator = resolve_git_identity(REPO_ROOT, version=TRADES_GENERATOR_VERSION)
+    stats = TradeStatistics()
+    timings: dict[str, float] = {}
+
+    # The staging context outlives every reader and writer, so any close
+    # failure is still a prepublication failure and cleans the temporary file.
+    with ExitStack() as staging:
+        with _open_trade_source(source_path, data_root=root, timings=timings) as (
+            source, parquet, fingerprint
+        ):
+            source_rows = parquet.metadata.num_rows
+            temporary = staging.enter_context(staged_file(
+                root, destination, overwrite=overwrite,
+            ))
+            start_write = time.perf_counter()
+            with close_preserving_error(pq.ParquetWriter(
+                temporary, TRADES_SCHEMA, compression=compression,
+                write_page_checksum=True,
+            )) as writer:
+                for batch in iter_trade_batches(
+                    parquet, contract=contract, batch_size=batch_size, stats=stats
+                ):
+                    writer.write_batch(batch)
+                metadata = trades_footer_metadata(
+                    fingerprint, source_row_count=source_rows, generator=generator,
+                    stats=stats, generated_at_utc=datetime.now(timezone.utc),
+                )
+                writer.add_key_value_metadata(metadata)
+            write_seconds = time.perf_counter() - start_write
+            assert_source_unchanged(source_path, source, fingerprint)
+
+            start_validation = time.perf_counter()
+            validate_staged_trades(
+                parquet, temporary, contract=contract, expected_metadata=metadata,
+                expected_count=stats.trade_count, expected_volume=stats.trade_volume,
+                batch_size=batch_size,
+            )
+            validation_seconds = time.perf_counter() - start_validation
+            assert_source_unchanged(source_path, source, fingerprint)
+        # All handles are closed. Detect ordinary source-path changes since
+        # extraction; this check does not replace the no-concurrent-writer rule.
+        if resolve_git_identity(REPO_ROOT, version=TRADES_GENERATOR_VERSION) != generator:
+            raise RuntimeError("Generator Git identity changed during build")
+        output_size = temporary.stat().st_size
+        peak_rss = _peak_rss_bytes()
+        check_partition_path(root, source_path, allow_missing=False)
+        assert_source_path_unchanged(source_path, fingerprint)
+        result = TradesBuildResult(
+            contract=contract, partition_date=day, source_path=source_path,
+            destination_path=destination, source_row_count=source_rows,
+            trade_count=stats.trade_count, trade_volume=stats.trade_volume,
+            source_sha256=fingerprint.sha256, source_size_bytes=fingerprint.stat.size_bytes,
+            source_mtime_ns=fingerprint.stat.mtime_ns, output_size_bytes=output_size,
+            quality_counters=dict(stats.quality_counters),
+            fingerprint_seconds=timings["fingerprint_seconds"],
+            extraction_write_seconds=write_seconds, validation_seconds=validation_seconds,
+            elapsed_seconds=time.perf_counter() - started, peak_rss_bytes=peak_rss,
+        )
+        publish_staged(root, temporary, destination, overwrite=overwrite)
+        return result
