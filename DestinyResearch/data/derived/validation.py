@@ -73,9 +73,13 @@ def _expected_batches(source: pq.ParquetFile, *, contract: str,
     cfg = product_config(product)
     identities = {"venue": cfg["exchange"], "product": product, "contract": contract}
     total = source.metadata.num_rows
+    if not 0 <= total <= _MAX_UINT64:
+        raise TradesIntegrityError("Invalid source footer row count")
     offset = 0
 
     for batch in source.iter_batches(batch_size=batch_size, use_threads=False):
+        if not batch.schema.equals(NORMALIZED_MBO_SCHEMA, check_metadata=False):
+            raise TradesIntegrityError("MBO batch schema mismatch during validation")
         _required_values(batch)
         n = batch.num_rows
         if offset + n > total or offset + n > _MAX_UINT64:
@@ -101,6 +105,8 @@ def _expected_batches(source: pq.ParquetFile, *, contract: str,
 
 def _actual_batches(staged: pq.ParquetFile, batch_size: int) -> Iterator[pa.RecordBatch]:
     for batch in staged.iter_batches(batch_size=batch_size, use_threads=False):
+        if not batch.schema.equals(TRADES_SCHEMA, check_metadata=False):
+            raise TradesIntegrityError("Staged batch schema mismatch")
         _required_values(batch)
         if batch.num_rows:
             yield batch
