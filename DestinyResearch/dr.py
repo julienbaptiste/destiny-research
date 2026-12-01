@@ -6,6 +6,8 @@ this facade. Use help() or the docstring of an individual function to explore.
 from DestinyResearch.data.catalog import contracts, dates, datasets, products, windows
 from DestinyResearch.data.readers import read, scan
 from DestinyResearch.data.derived.planning import GenerationPlan, GenerationScope, plan_trades
+from DestinyResearch.data.derived.execution import execute_trades_plan
+from DestinyResearch.data.derived.reporting import GenerationReport
 from DestinyResearch.data.contracts import get_front_contract, futures_month_codes
 from DestinyResearch.data.liquidity import get_contract_liquidity
 from DestinyResearch.data.roll import get_roll_schedule
@@ -20,5 +22,6 @@ __all__ = [
     "get_front_contract", "get_roll_schedule", "get_contract_liquidity", "futures_month_codes",
     "get_contract_stats", "get_product_stats", "get_cross_market_summary",
     "inventory", "DataInventory", "plan_trades", "GenerationPlan", "GenerationScope",
+    "execute_trades_plan", "GenerationReport",
     "schema", "partition_lineage", "get_info", "show_info", "overview", "help", "to_df",
 ]
