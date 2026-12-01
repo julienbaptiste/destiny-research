@@ -15,6 +15,9 @@ from DestinyResearch.data.common.lineage import (
     GeneratorIdentity, SourceChangedError, assert_source_unchanged,
     fingerprint_source, resolve_git_identity,
 )
+from DestinyResearch.data.derived.build_trades import _open_trade_source, iter_trade_batches
+from DestinyResearch.data.paths import partition_path
+from ingestion.schema import NORMALIZED_MBO_SCHEMA
 from DestinyResearch.data.derived.metadata import (
     TRADES_GENERATOR_VERSION, UINT64_MAX, TradeStatistics, trades_footer_metadata,
 )
@@ -250,3 +253,28 @@ def test_metadata_rejects_bad_values(tmp_path):
     with pytest.raises(ValueError):
         trades_footer_metadata(source, source_row_count=12, generator=gen,
                                stats=stats, generated_at_utc=when.replace(tzinfo=None))
+
+
+def test_integrated_hash_extract_and_count(tmp_path):
+    contract = "HSIG26"
+    source_path = partition_path("mbo", contract, "2026-02-02", tmp_path)
+    source_path.parent.mkdir(parents=True)
+    source_rows = []
+    for i, action in enumerate(("ADD", "TRADE", "FILL", "CANCEL", "TRADE")):
+        source_rows.append(dict(ts_event=i, ts_recv=i, venue="HKEX", product="HSI",
+                                contract=contract, action=action, side="BID",
+                                price=100, size=i, order_id=i, flags=0,
+                                norm_flags=0, sequence=i, subsequence=0,
+                                publisher_id=1, instrument_id=2))
+    pq.write_table(pa.Table.from_pylist(source_rows, schema=NORMALIZED_MBO_SCHEMA),
+                   source_path, row_group_size=2)
+    s = TradeStatistics()
+    with _open_trade_source(source_path, data_root=tmp_path) as (fh, parquet, fp):
+        batches = list(iter_trade_batches(parquet, contract=contract,
+                                          batch_size=1, stats=s))
+        assert fp.sha256 == hashlib.sha256(source_path.read_bytes()).hexdigest()
+        assert parquet.metadata.num_rows == 5
+        assert_source_unchanged(source_path, fh, fp)
+        assert s.trade_count == 2 and s.trade_volume == 5
+        assert pa.Table.from_batches(batches)["source_row_index"].to_pylist() == [1, 4]
+    assert fh.closed
