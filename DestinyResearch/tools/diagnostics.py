@@ -109,6 +109,7 @@ def help() -> None:
   schema("mbo")                  Inspect a local Parquet footer
   partition_lineage("trades", "ESZ25", "2025-10-01")
   plan_trades(products=["ES"], mode="missing")  Read-only generation plan
+  execute_trades_plan(plan, confirm_plan_id=plan.plan_id)  Explicit execution
   read("trades", "ESZ25", date="2025-10-01")
   read("mbo", "ESZ25", date="2025-10-01")
   scan("mbo", "ESZ25", start="2025-10-01", end="2025-10-03")
