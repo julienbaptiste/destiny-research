@@ -519,16 +519,37 @@ def compute_vpin(
     return df
 
 
-def _read_legacy_front_window(product: str, day: str, session: str) -> pa.Table:
-    """Temporary adapter for legacy VPIN entry points; not a qualified roll rule."""
-    from DestinyResearch.data.catalog import windows
-    from DestinyResearch.data.contracts import get_front_contract
+def _read_selected_window(product: str, day: str, window_name: str, contract: str) -> pa.Table:
+    """Load the selected contract only; never choose a fallback from target data."""
+    from DestinyResearch.data.liquidity import scheduled_intervals, physical_labels
+    from DestinyResearch.data.paths import parse_date, partition_path
     from DestinyResearch.data.readers import read
+    from ingestion.calendars import historical_calendar
 
-    # Preserve the old default observation choice only in this legacy feature.
+    intervals = scheduled_intervals(historical_calendar(product), parse_date(day), window_name)
+    tables = []
+    for interval in intervals:
+        # Exact scheduled bounds, not a naive physical-date filter.
+        for label in physical_labels(product, (interval,)):
+            path = partition_path("mbo", contract, label)
+            if not path.is_file():
+                raise FileNotFoundError(path)
+            tables.append(read("mbo", contract, date=label,
+                               start_ns=interval.start_ns, end_ns=interval.end_ns))
+    if not tables:
+        raise ValueError(f"No scheduled observation interval: {product}/{day}")
+    return pa.concat_tables(tables)
+
+
+def _read_causal_front_window(product: str, day: str, session: str) -> pa.Table:
+    """Use prior-window lot volume; VPIN methodology itself is not qualified."""
+    from DestinyResearch.data.catalog import windows
+    from DestinyResearch.data.roll import get_front_contract
+
+    # Preserve the feature's historical default window, not its look-ahead rule.
     window_name = windows(product)[0] if session == "default" else session
-    contract = get_front_contract(product, day, method="volume")
-    return read("mbo", contract, date=day, window=window_name)
+    contract = get_front_contract(product, day, window=window_name)
+    return _read_selected_window(product, day, window_name, contract)
 
 
 def get_vpin(
@@ -598,7 +619,7 @@ def get_vpin(
     Example
     -------
     >>> # Quick single-day check (debugging)
-    >>> vpin_df = get_vpin("ES", "2025-10-01")
+    >>> vpin_df = get_vpin("ES", "2025-10-02")
     >>> vpin_df[["bucket_id", "vpin"]].tail()
         bucket_id      vpin
     95         95  0.287654
@@ -607,8 +628,8 @@ def get_vpin(
     98         98  0.278901
     99         99  0.273456
     """
-    # Legacy front selection remains non-causal until R0.5.
-    tbl = _read_legacy_front_window(product, date, session)
+    # R0.5 fixes selection only. Bucket sizing and VPIN semantics remain legacy.
+    tbl = _read_causal_front_window(product, date, session)
 
     if len(tbl) == 0:
         return pd.DataFrame(columns=[
@@ -648,9 +669,9 @@ def get_vpin_range(
     bucket_pct: float = 0.05,
     window: int = 50,
 ) -> pd.DataFrame:
-    """Compute continuous VPIN over a date range — RECOMMENDED FOR RESEARCH.
+    """Legacy continuous VPIN over a date range — methodology pending R0.5A/R0.9.
 
-    This function implements the academic standard methodology (Easley et al. 2012):
+    The legacy implementation uses these conventions (not yet qualified):
     - Loads RTH trades for all days in [start_date, end_date]
     - Creates volume buckets sequentially across all days (no daily reset)
     - Computes rolling VPIN with window=50 buckets spanning session boundaries
@@ -715,13 +736,15 @@ def get_vpin_range(
       concatenates buckets (few hundred rows per day → few thousand total).
       Peak RAM = single day MBO (~500 MB) + concatenated buckets (~1 MB).
       Well within 16 GB budget even for year-long ranges.
-    - Empty days: if a day has no trades (holiday, data gap), it is skipped
-      and the bucket sequence continues from the previous valid day.
+    - Known exchange closures are skipped. Unavailable causal selections
+      (including unknown calendars or missing reference history) raise.
+    - Empty selected windows are skipped by the legacy feature logic; no
+      alternative contract is selected. Full VPIN methodology remains unqualified.
 
     Example
     -------
     >>> # Multi-month continuous VPIN (recommended for research)
-    >>> vpin_df = get_vpin_range("ES", "2025-10-01", "2025-10-31")
+    >>> vpin_df = get_vpin_range("ES", "2025-10-02", "2025-10-31")
     >>> 
     >>> # Check warmup period
     >>> vpin_df[vpin_df["is_warmup"]]
@@ -746,13 +769,20 @@ def get_vpin_range(
     >>> plt.legend()
     >>> plt.show()
     """
-    from DestinyResearch.data.catalog import dates as available_dates
+    from DestinyResearch.data.catalog import windows
+    from DestinyResearch.data.roll import get_roll_schedule, SelectionUnavailable
 
-    # Get available physical partition dates in range.
-    all_dates = available_dates(product)
-    dates = [d for d in all_dates if start_date <= d <= end_date]
+    window_name = windows(product)[0] if session == "default" else session
+    schedule = get_roll_schedule(product, start_date, end_date, window=window_name).to_pylist()
+    # Known closures are skipped; unknown dates and missing reference coverage
+    # are not silently dropped or filled from future liquidity.
+    unavailable = [r for r in schedule if r["status"] == "unavailable"]
+    if unavailable:
+        first = unavailable[0]
+        raise SelectionUnavailable(f"{product}/{first['trading_date']}: {first['reason']}")
+    selected = [r for r in schedule if r["status"] == "selected"]
 
-    if not dates:
+    if not selected:
         return pd.DataFrame(columns=[
             "date", "bucket_id_global", "bucket_id_daily", "ts_last",
             "v_buy", "v_sell", "v_total", "n_trades",
@@ -769,9 +799,9 @@ def get_vpin_range(
     all_buckets = []
     bucket_id_offset = 0
 
-    for date in dates:
-        # Load MBO trades RTH for this day
-        tbl = _read_legacy_front_window(product, date, session)
+    for row in selected:
+        date = row['trading_date'].isoformat()
+        tbl = _read_selected_window(product, date, window_name, row['contract'])
 
         if len(tbl) == 0:
             continue  # Skip empty days (holidays, data gaps)
