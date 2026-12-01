@@ -79,13 +79,13 @@ def test_public_registry_not_changed(tmp_path):
         partition_path("trades", "NIYU25", "20250616", tmp_path)
 
 
-def test_unimplemented_generator_fails_closed(tmp_path):
-    # Protect a pre-existing destination even if overwrite was requested.
+def test_missing_source_preserves_destination(tmp_path):
+    # Missing source blocks publication even if overwrite was requested.
     path = trades_partition_path("NIYU25", "20250616", tmp_path)
     path.parent.mkdir(parents=True)
     path.write_bytes(b"existing destination")
     before = sorted(tmp_path.rglob("*"))
-    with pytest.raises(NotImplementedError, match="RD.5.A.1"):
+    with pytest.raises(FileNotFoundError):
         build_trades_partition("NIYU25", "20250616", data_root=tmp_path, overwrite=True)
     assert path.read_bytes() == b"existing destination"
     assert sorted(tmp_path.rglob("*")) == before
