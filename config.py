@@ -43,6 +43,10 @@ DATA_NORMALIZED    = DATA_ROOT / "normalized"
 # data/reconstructed/provider=<P>/venue=<V>/product=<PR>/contract=<C>/year=<Y>/month=<MM>/
 DATA_RECONSTRUCTED = DATA_ROOT / "reconstructed"
 
+# Derived market data (Trades Only and future OHLCV); reports are separate.
+DATA_DERIVED       = DATA_ROOT / "derived"
+DATA_AUDITS        = DATA_ROOT / "audits"
+
 # Feature signals — recomputable from reconstructed
 # data/features/venue=<V>/product=<PR>/contract=<C>/year=<Y>/month=<MM>/
 DATA_FEATURES      = DATA_ROOT / "features"
