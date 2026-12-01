@@ -185,9 +185,57 @@ of failure or success. No fsync/power-loss guarantee; the journal is not
 transactional with tape publication. See
 [execution and report conventions](docs/trades_only_execution.md).
 
-## Data Management V1 (read-only)
+## Data Management V2 — operator notebook
 
-Open `notebooks/data_management.ipynb` from the repository after mounting the configured `DATA_ROOT`. Stop ingestion/reconstruction first. The notebook calls `dr.inventory(data_root=...)` and reports filesystem capacity, apparent bytes per known layer, observed physical product/contract coverage, MBO/MBP-1 key parity, footer/schema/path errors, rejected sidecars and temporary files, plus read-only legacy inventory. Arrow tables contain metadata only; no event columns or full-file hashes are read. Legacy key matches do not establish content equivalence or justify deletion. Trades Only is registered and checked against its physical schema; `trades_parity` reports MBO/tape physical key coverage separately from MBO/MBP-1 parity. Neither footer validity nor paired keys establishes source freshness. Other derived datasets are counted on disk only. Empty files are not missing files, and observed physical dates are not trading dates or proof of acquisition completeness. Unknown root entries and skipped links are reported; totals may be partial. Run the synthetic gate with `python -m pytest tests/normative/test_inventory.py -v` and the existing candidate preflight before review.
+The tracked template is `notebooks/data_management.ipynb`. From the
+repository root, create a local working copy without overwriting existing
+operator settings or outputs:
+
+```bash
+cp -n notebooks/data_management.ipynb notebooks/data_management.local.ipynb
+git check-ignore notebooks/data_management.local.ipynb
+git status --short
+```
+
+Open the **local** notebook in the pinned Research kernel, after mounting
+DATA_ROOT. Restart the kernel after changing Git revisions and stop all
+ingestion/reconstruction and competing writers. The local notebook is
+ignored by Git; do not force-add it or commit market-data observations.
+When the template changes, back up your existing local notebook and copy
+the new template explicitly; `cp -n` never updates an existing copy.
+
+Run All on the shipped template/local copy is read-only. It inventories
+storage, observed physical product/contract coverage, MBO/MBP-1 and
+MBO/Trades parity, footer/schema/path errors, rejected sidecars, temporary
+files and legacy coverage. It then prepares an explicit Trades Only plan
+(default all products, missing mode, quick verification). Quick inspection
+reads metadata only; full verification may stream event rows without
+writing. Matching keys are not freshness or acquisition-completeness claims.
+Previews are bounded to 100 metadata rows by default.
+
+To change the scope, edit section 7 and rerun sections 7–8. Inspect the
+plan ID, complete action counts, issues, and replacements. Before executing
+anything, obtain the appropriate qualification approval: B.4 synthetic
+tests, C real-data canaries, D historical materialization. A read-only
+corpus plan is not authorization to generate it.
+
+Only after that approval, add a new cell to the ignored local notebook and
+manually enter `generation_report = run_approved_plan()`. Type the full
+displayed plan ID at the prompt. No shipped code cell calls this helper.
+It consumes the approved plan before invoking the executor; a refusal or
+interruption requires replanning. The notebook uses the conservative stop
+policy. After the call, rerun only section 10 to inspect the returned report.
+Running the setup/planning cells again clears the in-memory report; persistent
+audits remain on disk. A manually added execution cell will prompt again if
+rerun; remove it when finished to preserve the read-only Run All workflow.
+
+The package API enforces Git provenance and snapshot checks. The notebook
+does not bypass them. The copy is not a security sandbox; do not keep
+permanent confirmation strings or bypass the approval prompt. No ingestion,
+OHLCV or MBP-N generation is added by V2.
+
+See [local qualification](docs/trades_only_qualification.md) and
+[execution/report conventions](docs/trades_only_execution.md).
 
 ## Project Structure
 
