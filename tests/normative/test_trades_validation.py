@@ -114,3 +114,59 @@ def test_staged_metadata_schema_and_readability(tmp_path, mutation):
         _write(staged, prints, bad)
     with pytest.raises((TradesIntegrityError, pa.ArrowInvalid, OSError)):
         _validate(source, staged, metadata)
+
+
+
+def test_page_checksum_detects_payload_corruption_with_readable_footer(tmp_path):
+    source, prints, metadata = _fixture(tmp_path)
+    staged = tmp_path / "staged.tmp"
+    # One small, uncompressed PLAIN price page, with no price dictionary.
+    # This permits a deterministic payload mutation without rewriting footer.
+    with pq.ParquetWriter(staged, TRADES_SCHEMA, compression="NONE",
+                          use_dictionary=["side"], write_page_checksum=True) as writer:
+        writer.write_table(pa.Table.from_pylist(prints, schema=TRADES_SCHEMA))
+        writer.add_key_value_metadata(metadata)
+    assert _validate(source, staged, metadata).trade_count == 4
+    price = pq.read_metadata(staged).row_group(0).column(
+        TRADES_SCHEMA.get_field_index("price")
+    )
+    assert price.dictionary_page_offset is None
+    position = price.data_page_offset + price.total_compressed_size - 1
+    with staged.open("r+b") as fh:
+        fh.seek(position)
+        byte = fh.read(1)
+        assert len(byte) == 1
+        fh.seek(position)
+        fh.write(bytes([byte[0] ^ 0x01]))
+    assert pq.read_metadata(staged).num_rows == 4
+    with pytest.raises((OSError, pa.ArrowInvalid), match="(?i)checksum|crc"):
+        _validate(source, staged, metadata)
+
+
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_independent_cardinality_even_when_footer_matches_generator(tmp_path, delta):
+    source, prints, metadata = _fixture(tmp_path)
+    if delta < 0:
+        prints.pop()
+    else:
+        prints.append(prints[-1].copy())
+    # Simulate a generator whose count and volume agree with its own mistake.
+    metadata["destiny.trade_count"] = str(len(prints))
+    metadata["destiny.trade_volume"] = str(len(prints))
+    staged = tmp_path / "staged.tmp"
+    _write(staged, prints, metadata)
+    with pq.ParquetFile(source) as parquet:
+        with pytest.raises(TradesIntegrityError, match="cardinality"):
+            validate_staged_trades(
+                parquet, staged, contract="HSIG26", expected_metadata=metadata,
+                expected_count=len(prints), expected_volume=len(prints), batch_size=2,
+            )
+
+
+def test_expected_metadata_itself_must_match_contract(tmp_path):
+    source, prints, metadata = _fixture(tmp_path)
+    del metadata["destiny.generator.version"]
+    staged = tmp_path / "staged.tmp"
+    _write(staged, prints, metadata)
+    with pytest.raises(TradesIntegrityError, match="V1 contract"):
+        _validate(source, staged, metadata)
