@@ -18,7 +18,7 @@ def schema(dataset: Dataset, contract: str | None = None, date: DateLike | None 
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1"}
+    dataset : {"mbo", "mbp1", "trades"}
         Data product.
     contract : str, optional
         Limit the sample to an explicit contract.
@@ -50,6 +50,21 @@ def schema(dataset: Dataset, contract: str | None = None, date: DateLike | None 
         if paths:
             return pq.read_schema(paths[0][1])
     raise FileNotFoundError(f"No local files for {dataset}")
+
+
+def partition_lineage(dataset: Dataset, contract: str, date: DateLike,
+                      *, data_root: RootLike = None) -> dict[str, str]:
+    """Read Destiny-namespaced footer metadata for one physical partition.
+
+    This is metadata inspection, not proof of freshness or content integrity.
+    Returns decoded UTF-8 keys/values exactly as stored, without the internal
+    ARROW:schema entry. An older file without Destiny metadata returns {}.
+    Missing or unreadable files and malformed UTF-8 raise explicitly.
+    """
+    path = partition_path(dataset, contract, date, data_root)
+    metadata = pq.read_metadata(path).metadata or {}
+    return {key.decode("utf-8"): value.decode("utf-8")
+            for key, value in metadata.items() if key.startswith(b"destiny.")}
 
 
 def get_info(product: str, *, data_root: RootLike = None) -> dict:
@@ -92,6 +107,8 @@ def help() -> None:
   dates("ESZ25")                 Physical partition dates
   windows("NIY")                 Research observation windows
   schema("mbo")                  Inspect a local Parquet footer
+  partition_lineage("trades", "ESZ25", "2025-10-01")
+  read("trades", "ESZ25", date="2025-10-01")
   read("mbo", "ESZ25", date="2025-10-01")
   scan("mbo", "ESZ25", start="2025-10-01", end="2025-10-03")
   get_contract_stats("ESZ25", "2025-10-01", window="us")
