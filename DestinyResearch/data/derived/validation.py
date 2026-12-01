@@ -33,6 +33,13 @@ _FIELDS = (
 )
 _MAX_UINT64 = (1 << 64) - 1
 _VOLUME_BLOCK = 1_000_000
+_REQUIRED_METADATA = frozenset({
+    "destiny.dataset", "destiny.schema_version", "destiny.contract_version",
+    "destiny.source.dataset", "destiny.source.path", "destiny.source.sha256",
+    "destiny.source.size_bytes", "destiny.source.mtime_ns", "destiny.source.row_count",
+    "destiny.generator.version", "destiny.generator.git_commit",
+    "destiny.generated_at_utc", "destiny.trade_count", "destiny.trade_volume",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +167,8 @@ def validate_staged_trades(
     """
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch_size must be a positive integer")
+    if set(expected_metadata) != _REQUIRED_METADATA:
+        raise TradesIntegrityError("Expected lineage metadata does not match V1 contract")
     with close_preserving_error(pq.ParquetFile(
         staged_path, page_checksum_verification=True
     )) as staged:
