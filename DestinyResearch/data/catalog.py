@@ -44,7 +44,7 @@ def contracts(product: str, *, dataset: Dataset = "mbo", date: DateLike | None =
     ----------
     product : str
         Registered product ticker, for example "ES".
-    dataset : {"mbo", "mbp1"}, default "mbo"
+    dataset : {"mbo", "mbp1", "trades"}, default "mbo"
         Dataset to discover.
     date : str or datetime.date, optional
         Restrict to a physical partition date.
@@ -83,7 +83,7 @@ def dates(instrument: str, *, dataset: Dataset = "mbo", data_root: RootLike = No
     ----------
     instrument : str
         Product ticker or canonical contract.
-    dataset : {"mbo", "mbp1"}, default "mbo"
+    dataset : {"mbo", "mbp1", "trades"}, default "mbo"
         Dataset to discover.
     data_root : str or pathlib.Path, optional
         Override the configured data directory.
