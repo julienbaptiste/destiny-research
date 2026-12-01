@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-import os
 import re
 from typing import Literal
 
@@ -216,23 +215,28 @@ def inspect_trades_partition(root: Path, contract: str, day, *,
                 raise SourceChangedError("Source changed since footer inspection")
             result = replace(result, verified_sha256=fp.sha256)
             if fp.sha256 != result.recorded_sha256:
-                return finish(freshness="STALE", reason_code="SOURCE_HASH_DIFFERS")
-            if (metadata["destiny.source.size_bytes"] != str(fp.stat.size_bytes)
+                decision = dict(freshness="STALE", reason_code="SOURCE_HASH_DIFFERS")
+            elif (metadata["destiny.source.size_bytes"] != str(fp.stat.size_bytes)
                     or metadata["destiny.source.row_count"] != str(result.source_rows)):
-                return finish(destination_status="INVALID", freshness="INVALID",
-                              reason_code="LINEAGE_SOURCE_FACT_MISMATCH")
-            with close_preserving_error(pq.ParquetFile(
-                fh, page_checksum_verification=True
-            )) as reader:
-                if not reader.schema_arrow.equals(NORMALIZED_MBO_SCHEMA, check_metadata=False):
-                    raise SourceIntegrityError("MBO source schema mismatch")
-                if reader.metadata.num_rows != result.source_rows:
-                    raise SourceChangedError("MBO row count changed during verification")
-                validate_staged_trades(
-                    reader, dest, contract=contract, expected_metadata=metadata,
-                    expected_count=count, expected_volume=volume, batch_size=batch_size,
-                )
-                assert_source_unchanged(source, fh, fp)
+                decision = dict(destination_status="INVALID", freshness="INVALID",
+                                reason_code="LINEAGE_SOURCE_FACT_MISMATCH")
+            else:
+                try:
+                    reader = pq.ParquetFile(fh, page_checksum_verification=True)
+                except (OSError, pa.ArrowException, ValueError) as exc:
+                    raise SourceIntegrityError(f"Cannot open source reader: {exc}") from exc
+                with close_preserving_error(reader):
+                    if not reader.schema_arrow.equals(NORMALIZED_MBO_SCHEMA, check_metadata=False):
+                        raise SourceIntegrityError("MBO source schema mismatch")
+                    if reader.metadata.num_rows != result.source_rows:
+                        raise SourceChangedError("MBO row count changed during verification")
+                    validate_staged_trades(
+                        reader, dest, contract=contract, expected_metadata=metadata,
+                        expected_count=count, expected_volume=volume, batch_size=batch_size,
+                    )
+                decision = dict(source_status="VERIFIED", destination_status="VERIFIED",
+                                freshness="UP_TO_DATE", reason_code="EXACT_RECONCILIATION_PASSED")
+            assert_source_unchanged(source, fh, fp)
         assert_source_path_unchanged(source, fp)
     except SourceIntegrityError as exc:
         return finish(source_status="INVALID", blocked=True,
@@ -242,5 +246,4 @@ def inspect_trades_partition(root: Path, contract: str, day, *,
                       reason_code="DESTINATION_CONTENT_INVALID", detail=str(exc))
     except (OSError, pa.ArrowException, SourceChangedError, ValueError) as exc:
         return finish(blocked=True, reason_code="VERIFICATION_UNRESOLVED", detail=str(exc))
-    return finish(source_status="VERIFIED", destination_status="VERIFIED",
-                  freshness="UP_TO_DATE", reason_code="EXACT_RECONCILIATION_PASSED")
+    return finish(**decision)
