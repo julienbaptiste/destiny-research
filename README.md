@@ -138,7 +138,52 @@ contents still require generator checks. Only explicitly compatible version
 triples are accepted; Git commit differences alone do not invalidate data.
 Plans retain source/destination physical identities for future executor
 rechecks. Plans are observations, not locks; stop upstream and competing
-writers. Execution/reporting is a separate RD.5.B.3 gate.
+writers. Execution is a separate explicit operator action, described below.
+
+### Execute an approved Trades Only plan (RD.5.B.3)
+
+The execution API is implemented; do not generate the historical corpus until
+the synthetic and real-data canary gates have passed. Use a fresh Python
+process from a clean identified Research checkout, stop upstream normalization
+and all competing data writers, and inspect the plan before execution.
+
+```python
+# Explicitly select a small approved scope for qualification.
+plan = dr.plan_trades(contracts=["NIYU25"], date="2025-06-16", mode="missing")
+# Inspect plan.partitions, plan.summary, plan.issues and plan.executable.
+# Call only after deliberate approval of this specific plan.
+report = dr.execute_trades_plan(
+    plan, confirm_plan_id=plan.plan_id, progress=True, on_error="stop",
+)
+report.summary
+report.partitions
+report.failures
+```
+
+The executor checks all planned file identities before writing, then again
+before each operation. The builder checks the approved snapshots and any
+verified source hash, and checks Git and snapshots again before atomic
+publication. A changed plan is refused rather than silently replanned.
+No new physical key is added to an approved scope. One worker, ZSTD default,
+no full-corpus transaction, and no protection against uncooperative writers.
+
+`on_error="continue"` continues only known local validation failures with
+unchanged preconditions and Git context. I/O, context, unexpected errors,
+audit errors and changed preconditions stop the run. Preflight refusal raises
+without starting a run or writing audit artifacts. Once a run is initialized,
+results distinguish PUBLISHED, SKIPPED, REPORTED, FAILED, NOT_RUN and UNKNOWN.
+A KeyboardInterrupt in flight may leave UNKNOWN even if the tape was already
+published; inspect the filesystem and lineage before resuming. Use a new
+missing plan when sources/versions have not changed, otherwise stale.
+
+Each initialized run records its plan, initial configuration, discovery
+issues, incremental flushed JSONL journal and final Parquet/JSON summaries
+under `audits/generation/trades/<run_id>/`. Audit failure does not invalidate
+a tape already published; the returned report distinguishes AUDIT_FAILED
+from generation outcomes. An interrupted or missing final report is not proof
+of failure or success. No fsync/power-loss guarantee; the journal is not
+transactional with tape publication. See
+[execution and report conventions](docs/trades_only_execution.md).
 
 ## Data Management V1 (read-only)
 
