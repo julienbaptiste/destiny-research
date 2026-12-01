@@ -117,32 +117,40 @@ def report_table(rows: list[dict]) -> pa.Table:
 def summarize(rows: list[dict], *, elapsed_seconds: float) -> dict:
     # Only successful publications contribute to generation metrics.
     published = [r for r in rows if r["outcome"] == "PUBLISHED"]
+    # Publication may be known even when metrics construction failed.
+    metrics = [r for r in published if all(r.get(field) is not None for field in (
+        "source_row_count", "trade_count", "trade_volume", "source_size_bytes",
+        "output_size_bytes", "quality_counters_json", "fingerprint_seconds",
+        "extraction_write_seconds", "validation_seconds", "build_elapsed_seconds",
+    ))]
     counts = Counter(r["outcome"] for r in rows)
     out = {k.lower(): counts[k] for k in (
         "PUBLISHED", "SKIPPED", "REPORTED", "FAILED", "UNKNOWN", "NOT_RUN",
     )}
+    out["published_with_metrics"] = len(metrics)
+    out["metrics_complete"] = len(metrics) == len(published)
     out["planned"] = len(rows)
     out["processed"] = len(rows) - counts["NOT_RUN"]
     for field in ("source_row_count", "trade_count", "trade_volume",
                   "source_size_bytes", "output_size_bytes"):
-        out[field] = sum(r[field] for r in published)
+        out[field] = sum(r[field] for r in metrics)
     quality: Counter[str] = Counter()
-    for r in published:
+    for r in metrics:
         quality.update(json.loads(r["quality_counters_json"]))
     out["quality_counters"] = dict(quality)
     for field in ("fingerprint_seconds", "extraction_write_seconds",
                   "validation_seconds", "build_elapsed_seconds"):
-        out[field] = sum(r[field] for r in published)
+        out[field] = sum(r[field] for r in metrics)
     out["peak_rss_bytes"] = max((r["peak_rss_bytes"] for r in published
-                                if r["peak_rss_bytes"] is not None), default=None)
+                                if r.get("peak_rss_bytes") is not None), default=None)
     out["elapsed_seconds"] = elapsed_seconds
     out["source_events_per_second"] = (
-        out["source_row_count"] / elapsed_seconds if elapsed_seconds > 0 else None
+        out["source_row_count"] / elapsed_seconds if elapsed_seconds > 0 and out["metrics_complete"] else None
     )
     out["trade_selectivity"] = (out["trade_count"] / out["source_row_count"]
-                               if out["source_row_count"] else None)
+                               if out["source_row_count"] and out["metrics_complete"] else None)
     out["storage_reduction_factor"] = (out["source_size_bytes"] / out["output_size_bytes"]
-                                       if out["output_size_bytes"] else None)
+                                       if out["output_size_bytes"] and out["metrics_complete"] else None)
     return out
 
 
