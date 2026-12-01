@@ -60,7 +60,7 @@ class GeneratorIdentity:
 def _assert_stat_unchanged(path: Path, source: BinaryIO, expected: SourceStat) -> None:
     try:
         opened = SourceStat.from_stat(os.fstat(source.fileno()))
-        current = SourceStat.from_stat(path.stat())
+        current = SourceStat.from_stat(path.lstat())
     except (OSError, ValueError) as exc:
         raise SourceChangedError(f"Cannot verify source identity: {path}") from exc
     if opened != expected or current != expected:
@@ -93,7 +93,8 @@ def fingerprint_source(
     """Hash exact bytes using the already-open descriptor; rewind on success.
 
     The caller owns the handle and must keep it open for Parquet extraction,
-    verification and publication. A source must be under DATA_ROOT; do not
+    verification, until the final descriptor check before closure. A source must
+    be under DATA_ROOT; do not
     substitute a symlink target for its canonical physical partition identity.
     Root aliases are allowed, but symlinks redirecting below the root are not.
     """
