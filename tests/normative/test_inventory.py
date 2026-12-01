@@ -1,6 +1,4 @@
 """Synthetic tests for the metadata-only Data Management inventory."""
-from pathlib import Path
-
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -89,9 +87,11 @@ def test_legacy_comparison_not_deletion(tmp_path):
     # A legacy-only physical key must be surfaced, not silently discarded.
     unique = old.with_name(old.name.replace("20251001", "20251002"))
     unique.write_bytes(active.read_bytes())
+    (old.parent / "notes.txt").write_text("legacy notes")
     before = _snapshot(tmp_path)
     result = dr.inventory(data_root=tmp_path)
-    assert result.legacy["current_status"].to_pylist() == ["empty", "missing"]
+    assert set(result.legacy["current_status"].to_pylist()) == {"empty", "missing", "not_comparable"}
+    assert result.legacy.num_rows == 3
     assert result.parity.num_rows == 1
     assert _snapshot(tmp_path) == before
 
