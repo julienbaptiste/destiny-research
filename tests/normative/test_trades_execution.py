@@ -167,3 +167,29 @@ def test_bad_execution_settings(corpus, kwargs):
     with pytest.raises((ValueError, TypeError)):
         dr.execute_trades_plan(plan, confirm_plan_id=plan.plan_id, **kwargs)
     assert not (root / "audits").exists()
+
+
+def test_missing_reports_invalid_tape_without_overwriting(corpus):
+    root, _ = corpus
+    dest = partition_path("trades", CONTRACT, DAYS[0], root)
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"invalid existing tape")
+    plan = _plan(root)
+    assert plan.partitions["action"].to_pylist() == ["REPORT", "BUILD"]
+    result = _execute(plan)
+    assert result.status == "COMPLETED_WITH_ISSUES"
+    assert result.partitions["outcome"].to_pylist() == ["REPORTED", "PUBLISHED"]
+    assert dest.read_bytes() == b"invalid existing tape"
+
+
+def test_builder_rejects_mismatching_approved_hash(corpus):
+    root, _ = corpus
+    source = partition_path("mbo", CONTRACT, DAYS[0], root)
+    expected = builder.BuildPreconditions(
+        builder.partition_snapshot(root, source), None, "0" * 64
+    )
+    with pytest.raises(BuildPreconditionError, match="revision"):
+        builder.build_trades_partition(
+            CONTRACT, DAYS[0], data_root=root, _expected=expected,
+        )
+    assert not (root / "derived").exists()
