@@ -117,6 +117,7 @@ def main() -> int:
                 "tests/normative/test_trades_extraction.py",
                 "tests/normative/test_trades_lineage.py",
                 "tests/normative/test_trades_validation.py",
+                "tests/normative/test_qualify_trades.py",
                 "tests/normative/test_roll.py",
                 "tests/audit/test_temporal_partitions.py",
                 "-v",
