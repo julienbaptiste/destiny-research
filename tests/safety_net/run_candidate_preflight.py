@@ -27,7 +27,7 @@ def _environment_precheck() -> int:
 
     missing = [
         module
-        for module in ("pyarrow", "duckdb", "sortedcontainers")
+        for module in ("pyarrow", "duckdb", "sortedcontainers", "nbformat", "IPython", "pandas")
         if importlib.util.find_spec(module) is None
     ]
     if missing:
@@ -90,6 +90,7 @@ def main() -> int:
                 "tests/safety_net/test_ingest_atomicity.py",
                 "tests/safety_net/test_mbp1_atomicity.py",
                 "tests/safety_net/test_trades_atomicity.py",
+                "tests/safety_net/test_trades_run_failures.py",
                 "-v",
             ],
         ),
@@ -106,7 +107,13 @@ def main() -> int:
                 "tests/normative/test_calendars.py",
                 "tests/normative/test_research_api.py",
                 "tests/normative/test_inventory.py",
+                "tests/normative/test_data_management.py",
                 "tests/normative/test_trades_schema.py",
+                "tests/normative/test_trades_api.py",
+                "tests/normative/test_trades_freshness.py",
+                "tests/normative/test_trades_planning.py",
+                "tests/normative/test_trades_execution.py",
+                "tests/normative/test_trades_reporting.py",
                 "tests/normative/test_trades_extraction.py",
                 "tests/normative/test_trades_lineage.py",
                 "tests/normative/test_trades_validation.py",

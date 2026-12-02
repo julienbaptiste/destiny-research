@@ -81,9 +81,161 @@ Use `import DestinyResearch as dr`, `dr.help()` and `dr.read?` in Jupyter. The g
 
 Causal contract selection: see the [R0.5 roll policy](docs/roll_policy.md) and [diagnostic notebook](notebooks/tests/causal_roll_policy.ipynb). The new selector uses prior completed windows, with volume or trade-count metrics. Old same-day selection is removed.
 
-## Data Management V1 (read-only)
+## Trades Only — Research API
 
-Open `notebooks/data_management.ipynb` from the repository after mounting the configured `DATA_ROOT`. Stop ingestion/reconstruction first. The notebook calls `dr.inventory(data_root=...)` and reports filesystem capacity, apparent bytes per known layer, observed physical product/contract coverage, MBO/MBP-1 key parity, footer/schema/path errors, rejected sidecars and temporary files, plus read-only legacy inventory. Arrow tables contain metadata only; no event columns or full-file hashes are read. Legacy key matches do not establish content equivalence or justify deletion. Derived datasets are counted on disk but not registered until implemented. Empty files are not missing files, and observed physical dates are not trading dates or proof of acquisition completeness. Unknown root entries and skipped links are reported; totals may be partial. Run the synthetic gate with `python -m pytest tests/normative/test_inventory.py -v` and the existing candidate preflight before review.
+Trades Only is the exhaustive canonical MBO TRADE projection with 13 non-nullable
+fields, fixed-point integer price (scale 1e9), original clocks and flags, and
+physical `source_row_index`. Catalog registration is not a claim of historical
+materialization or freshness. The core generator is qualified on synthetic
+fixtures; real-data qualification and corpus generation remain gated.
+
+```python
+import DestinyResearch as dr
+
+dr.contracts("NIY", dataset="trades")
+dr.dates("NIYU25", dataset="trades")
+# Requires an existing generated partition.
+trades = dr.read("trades", "NIYU25", date="2025-06-16",
+                 columns=["ts_event", "price", "size", "side"])
+lineage = dr.partition_lineage("trades", "NIYU25", "2025-06-16")
+```
+
+Use `dr.scan("trades", ...)` for bounded-batch reads. The same physical-date,
+receive-clock and Research-window filters apply as for MBO. No implicit
+eligibility filtering, rolling, sorting or price conversion. Reads check the
+canonical Arrow schema, not freshness; partition-local footer metadata is not
+propagated to read/scan results. Source indices reset per physical partition:
+retain the partition identity and source revision when using them as keys.
+`partition_lineage` inspects the stored UTF-8 Destiny metadata for exactly one
+file, without verifying the source hash or event content.
+
+### Read-only generation planning (RD.5.B.2)
+
+```python
+plan = dr.plan_trades(products=["NIY"], mode="missing")
+plan.summary
+plan.partitions
+plan.issues
+plan.executable
+```
+
+Select exactly one of products, contracts, or all_products=True, optionally
+restricted to a physical date or inclusive range. Exact contract/date
+requests surface missing sources even if neither file exists; other scopes
+use the observed union of MBO and tape keys. Broad discovery reuses the
+metadata-only inventory (including other layers); incomplete traversal of
+normalized/derived blocks the plan conservatively. No file or report is
+written. Empty scopes, blocked rows and unresolved VERIFY decisions make the
+plan nonexecutable. REPORT rows identify invalid existing tapes in missing
+mode and are never overwritten by that mode.
+
+Default verification is quick for missing/force and full for stale. Quick
+checks cannot certify UP_TO_DATE; full verification hashes the source and,
+when matching and compatible, independently compares all tape values,
+order, counts and volume. Unknown access errors, unsafe paths and changed
+snapshots block rather than authorize replacement. Missing/stale source
+contents still require generator checks. Only explicitly compatible version
+triples are accepted; Git commit differences alone do not invalidate data.
+Plans retain source/destination physical identities for future executor
+rechecks. Plans are observations, not locks; stop upstream and competing
+writers. Execution is a separate explicit operator action, described below.
+
+### Execute an approved Trades Only plan (RD.5.B.3)
+
+The execution API is implemented; do not generate the historical corpus until
+the synthetic and real-data canary gates have passed. Use a fresh Python
+process from a clean identified Research checkout, stop upstream normalization
+and all competing data writers, and inspect the plan before execution.
+
+```python
+# Explicitly select a small approved scope for qualification.
+plan = dr.plan_trades(contracts=["NIYU25"], date="2025-06-16", mode="missing")
+# Inspect plan.partitions, plan.summary, plan.issues and plan.executable.
+# Call only after deliberate approval of this specific plan.
+report = dr.execute_trades_plan(
+    plan, confirm_plan_id=plan.plan_id, progress=True, on_error="stop",
+)
+report.summary
+report.partitions
+report.failures
+```
+
+The executor checks all planned file identities before writing, then again
+before each operation. The builder checks the approved snapshots and any
+verified source hash, and checks Git and snapshots again before atomic
+publication. A changed plan is refused rather than silently replanned.
+No new physical key is added to an approved scope. One worker, ZSTD default,
+no full-corpus transaction, and no protection against uncooperative writers.
+
+`on_error="continue"` continues only known local validation failures with
+unchanged preconditions and Git context. I/O, context, unexpected errors,
+audit errors and changed preconditions stop the run. Preflight refusal raises
+without starting a run or writing audit artifacts. Once a run is initialized,
+results distinguish PUBLISHED, SKIPPED, REPORTED, FAILED, NOT_RUN and UNKNOWN.
+A KeyboardInterrupt in flight may leave UNKNOWN even if the tape was already
+published; inspect the filesystem and lineage before resuming. Use a new
+missing plan when sources/versions have not changed, otherwise stale.
+
+Each initialized run records its plan, initial configuration, discovery
+issues, incremental flushed JSONL journal and final Parquet/JSON summaries
+under `audits/generation/trades/<run_id>/`. Audit failure does not invalidate
+a tape already published; the returned report distinguishes AUDIT_FAILED
+from generation outcomes. An interrupted or missing final report is not proof
+of failure or success. No fsync/power-loss guarantee; the journal is not
+transactional with tape publication. See
+[execution and report conventions](docs/trades_only_execution.md).
+
+## Data Management V2 — operator notebook
+
+The tracked template is `notebooks/data_management.ipynb`. From the
+repository root, create a local working copy without overwriting existing
+operator settings or outputs:
+
+```bash
+cp -n notebooks/data_management.ipynb notebooks/data_management.local.ipynb
+git check-ignore notebooks/data_management.local.ipynb
+git status --short
+```
+
+Open the **local** notebook in the pinned Research kernel, after mounting
+DATA_ROOT. Restart the kernel after changing Git revisions and stop all
+ingestion/reconstruction and competing writers. The local notebook is
+ignored by Git; do not force-add it or commit market-data observations.
+When the template changes, back up your existing local notebook and copy
+the new template explicitly; `cp -n` never updates an existing copy.
+
+Run All on the shipped template/local copy is read-only. It inventories
+storage, observed physical product/contract coverage, MBO/MBP-1 and
+MBO/Trades parity, footer/schema/path errors, rejected sidecars, temporary
+files and legacy coverage. It then prepares an explicit Trades Only plan
+(default all products, missing mode, quick verification). Quick inspection
+reads metadata only; full verification may stream event rows without
+writing. Matching keys are not freshness or acquisition-completeness claims.
+Previews are bounded to 100 metadata rows by default.
+
+To change the scope, edit section 7 and rerun sections 7–8. Inspect the
+plan ID, complete action counts, issues, and replacements. Before executing
+anything, obtain the appropriate qualification approval: B.4 synthetic
+tests, C real-data canaries, D historical materialization. A read-only
+corpus plan is not authorization to generate it.
+
+Only after that approval, add a new cell to the ignored local notebook and
+manually enter `generation_report = run_approved_plan()`. Type the full
+displayed plan ID at the prompt. No shipped code cell calls this helper.
+It consumes the approved plan before invoking the executor; a refusal or
+interruption requires replanning. The notebook uses the conservative stop
+policy. After the call, rerun only section 10 to inspect the returned report.
+Running the setup/planning cells again clears the in-memory report; persistent
+audits remain on disk. A manually added execution cell will prompt again if
+rerun; remove it when finished to preserve the read-only Run All workflow.
+
+The package API enforces Git provenance and snapshot checks. The notebook
+does not bypass them. The copy is not a security sandbox; do not keep
+permanent confirmation strings or bypass the approval prompt. No ingestion,
+OHLCV or MBP-N generation is added by V2.
+
+See [local qualification](docs/trades_only_qualification.md) and
+[execution/report conventions](docs/trades_only_execution.md).
 
 ## Project Structure
 

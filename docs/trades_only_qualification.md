@@ -1,4 +1,7 @@
-# RD.5.A — Trades Only V1: local code-only qualification
+# RD.5.A/B — Trades Only V1: local code-only qualification
+
+The RD.5.A procedure below is retained as the historical core-generator gate.
+For the current RD.5.B integration gate, also run the final section.
 
 ## Scope and preconditions
 
@@ -78,3 +81,41 @@ The source is scanned for a physical hash, extraction and independent
 validation. Output is written with page checksums and re-read. Source
 checksums are verified where present. Memory/performance targets remain
 unmeasured, as do the practical implications of sparse output row groups.
+
+## RD.5.B — final operator/API synthetic gate (Research PR #12)
+
+Use the same pinned runtime and exact revision checks as above; include
+`nbformat`, `IPython`, and `pandas` for the notebook display tests. B.1/B.2/B.3
+were reported green by the operator during incremental development; this
+final gate re-runs the complete combined candidate. Record the actual local
+HEAD, dependency versions, collected/pass/fail/skip counts and any tracebacks.
+
+```bash
+git status --short
+git rev-parse HEAD
+python -c "import sys, pyarrow, duckdb, numpy, nbformat, IPython, pandas; print(sys.version); print('pyarrow', pyarrow.__version__, 'duckdb', duckdb.__version__, 'numpy', numpy.__version__, 'nbformat', nbformat.__version__, 'IPython', IPython.__version__, 'pandas', pandas.__version__)"
+python -m pytest tests/normative/test_data_management.py -v
+python tests/safety_net/run_candidate_preflight.py
+```
+
+The notebook tests validate nbformat and compile/execute the actual shipped
+code cells sequentially in a Python namespace against temporary synthetic
+roots (not a browser/kernel integration test). Run All is checked twice with
+generation, prompts, and event reads forbidden; tests cover wrong
+confirmation, blocked/empty scope, a real synthetic generation/report,
+consumed approval on execution failure, and stale approval cleared after
+failed replanning. Eight expected cases; confirm collection and pass counts.
+
+Optional operator smoke check after tests: copy the reference notebook with
+`cp -n notebooks/data_management.ipynb notebooks/data_management.local.ipynb`,
+verify the ignored path with `git check-ignore`, open it in a fresh kernel
+and Run All without adding a manual execution cell. The default quick
+plan is read-only, even for the full mounted corpus; inspect counts and
+issues, but do not execute. Confirm no new tape or audit run and a clean Git
+working tree. Do not commit the local notebook or its outputs.
+
+The combined synthetic gate and operator review must pass before merging
+Research #12. The next gate is RD.5.C: explicitly approved real-data canaries,
+independent row/volume reconciliation, all ten products, zero-trade cases,
+corrected golden protection and measured resources. No historical generation
+is authorized by this gate; RD.5.D follows separately.
