@@ -266,3 +266,20 @@ def test_cli_failure_nonzero_and_no_implicit_output(tmp_path, monkeypatch, capsy
 def test_audit_output_restricted(tmp_path, output):
     with pytest.raises(ValueError):
         q._audit_output(tmp_path, output)
+
+
+def test_qualifier_accepts_actual_generator_output(tmp_path, monkeypatch):
+    import importlib
+    from DestinyResearch.data.common.lineage import GeneratorIdentity
+
+    builder = importlib.import_module("DestinyResearch.data.derived.build_trades")
+    monkeypatch.setattr(builder, "resolve_git_identity",
+                        lambda *a, **k: GeneratorIdentity("1.0.0", COMMIT))
+    _write_source(tmp_path)
+    built = builder.build_trades_partition(CONTRACT, DAY, data_root=tmp_path, batch_size=2)
+    result = q.qualify_partition(tmp_path, CONTRACT, DAY, batch_size=3, expected_commit=COMMIT)
+    assert result["status"] == "PASS", result
+    expected = {"trade_count": built.trade_count, "trade_volume": built.trade_volume,
+                **built.quality_counters}
+    assert result["duckdb_tape"] == expected
+    assert result["source_sha256"] == built.source_sha256
