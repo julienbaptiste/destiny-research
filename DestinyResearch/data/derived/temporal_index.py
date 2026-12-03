@@ -7,11 +7,12 @@ stopped; ordinary stat checks do not constitute a filesystem lock.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
 import stat
-from typing import Iterable, Literal
+from types import MappingProxyType
+from typing import Iterable, Literal, Mapping
 
 import numpy as np
 import pyarrow as pa
@@ -105,15 +106,34 @@ class TemporalIndex:
     discovery_complete: bool
     previous_index: SourceStat | None
     inventory: tuple[tuple[str, SourceStat], ...]
+    previous_entries: tuple[TemporalEntry, ...] = ()
+    _by_contract: Mapping[str, tuple[TemporalEntry, ...]] = field(init=False, repr=False, compare=False)
+    _dates: Mapping[str, tuple[date, ...]] = field(init=False, repr=False, compare=False)
+    _snapshots: Mapping[str, SourceStat] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        grouped = {}
+        for entry in self.entries:
+            grouped.setdefault(entry.dependency.contract, []).append(entry)
+        dates = {}
+        for contract, entries in grouped.items():
+            days = {parse_date(e.dependency.physical_date) for e in entries}
+            for entry in entries:
+                days.update(entry.observed_utc_dates)
+            dates[contract] = tuple(sorted(days))
+        object.__setattr__(self, "_by_contract", MappingProxyType({k: tuple(v) for k,v in grouped.items()}))
+        object.__setattr__(self, "_dates", MappingProxyType(dates))
+        object.__setattr__(self, "_snapshots", MappingProxyType(dict(self.inventory)))
+
+    def entries_for(self, contract: str) -> tuple[TemporalEntry, ...]:
+        return self._by_contract.get(contract, ())
+
+    def source_snapshot(self, relative_path: str) -> SourceStat | None:
+        return self._snapshots.get(relative_path)
 
     def expected_dates(self, contract: str) -> tuple[date, ...]:
         """Include prior missing-tape evidence for planner blocking, not creation."""
-        dates = set()
-        for entry in self.entries:
-            if entry.dependency.contract == contract:
-                dates.add(parse_date(entry.dependency.physical_date))
-                dates.update(entry.observed_utc_dates)
-        return tuple(sorted(dates))
+        return self._dates.get(contract, ())
 
     def resolve(self, contract: str, utc_date: DateLike) -> tuple[TemporalEntry, ...]:
         """Return conservative dependencies; fail closed on unresolved coverage."""
@@ -123,8 +143,7 @@ class TemporalIndex:
             for issue in self.issues
         ):
             raise ValueError("Incomplete or invalid tape discovery")
-        matching = tuple(e for e in self.entries if
-                         e.dependency.contract == contract and e.overlaps(day))
+        matching = tuple(e for e in self.entries_for(contract) if e.overlaps(day))
         if any(e.verification_status == "MISSING" for e in matching):
             raise FileNotFoundError("Required historical tape dependency is missing")
         if day not in self.expected_dates(contract):
@@ -295,7 +314,8 @@ def refresh_temporal_index(*, data_root: RootLike = None, verification: Verifica
         issues.extend(extra)
     return TemporalIndex(root, tuple(sorted(entries, key=lambda e: e.dependency.key)),
                          tuple(issues), verification, not discovery_issues and stable,
-                         old_snapshot, tuple(sorted((p, s) for p, (_, s) in found.items())))
+                         old_snapshot, tuple(sorted((p, s) for p, (_, s) in found.items())),
+                         tuple(sorted(previous.values(), key=lambda e: e.dependency.key)))
 
 
 def publish_temporal_index(index: TemporalIndex) -> Path:

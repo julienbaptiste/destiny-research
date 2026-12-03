@@ -116,6 +116,7 @@ def main() -> int:
                 "tests/normative/test_ohlcv_aggregation.py",
                 "tests/normative/test_ohlcv_lineage.py",
                 "tests/normative/test_temporal_index.py",
+                "tests/normative/test_ohlcv_freshness.py",
                 "tests/normative/test_ohlcv_validation.py",
                 "tests/normative/test_trades_api.py",
                 "tests/normative/test_trades_freshness.py",
