@@ -218,3 +218,55 @@ latency SLO. No fixed grace period is selected or applied to OHLCV output.
 Review tails and impact before defining any downstream causal replay policy.
 Observed receive times exclude unobserved data acquisition, transport to the
 strategy, processing and publication delays. No live release guarantee.
+
+## RD.3.C.5 — Regression and historical plan projection
+
+Stop all writers. Keep the original C.1, C.3 and C.4 JSON reports outside
+the repository. From a clean checkout, launch one command:
+
+```bash
+python tests/validation/qualify_ohlcv_regression.py \
+    --manifest /tmp/rd3c_canaries.json \
+    --campaign /tmp/rd3c_campaign.json \
+    --clocks /tmp/rd3c_clock_audit.json \
+    --execute-skips > /tmp/rd3c_regression.json
+```
+The CLI runs candidate preflight once in a child process. It streams logs
+to stderr and records the exit code and exact summary lines in the JSON.
+A failed preflight prevents any data operation.
+
+The independent discovery must match the C.1 manifest and full C.4 revision
+digest (including mtime; deliberate evidence freeze, not a change to the
+production content-revision policy). Exactly the C.3 canary output files must
+exist with matching SHA-256 and sizes. One global missing/full plan is checked
+against every independently resolved target key and ordered dependency
+manifest. The observed historical corpus should yield 23,760 keys:
+39 SKIP/UP_TO_DATE, 23,721 BUILD/MISSING. The global plan is NEVER executed.
+Unexpected output scope or action fails qualification rather than attempting
+a repair. C.4 population and bar expectations are carried forward for RD.3.D.
+
+Requalify all 39 canary partitions independently and compare every reported
+statistic, output SHA, bytes, generator commit and revision digest with C.3.
+Exercise the public streaming reader and reconcile rows, trade counts and
+volumes; this is a reader regression check, not a second exact bar oracle.
+
+With --execute-skips, one interactive campaign ID authorizes only existing
+canary keys and unchanged source/output identities. Each UTC-date group
+gets a fresh full plan; every action must be SKIP/UP_TO_DATE. No BUILD,
+REBUILD, REPORT, VERIFY or BLOCK may execute. Each run must finish with zero
+publications and exact SKIPPED outcomes. Rehash and compare output stat
+identity before/after each run. The normal executor may publish an updated
+temporal index and write run audits: these are authorized by the explicit
+confirmation, and are not OHLCV changes. Without --execute-skips, the audit
+is read-only and tests planning idempotence only, not the actual no-op
+executor. A successful read-only run does not close the executed C.5 gate.
+
+Record global planning time, independent qualification time, public read
+time, per-group no-op planning/execution times, exact test summaries and
+parent-process RSS (preflight runs separately). The accepted synthetic/real
+canary memory target is less than 2 GiB. Cache state is uncontrolled; these
+are observed wall times, not storage benchmarks. A global plan is an
+estimate of the exact approved historical scope at this instant, not an
+authorization for RD.3.D or a measurement of full historical execution.
+See [C.4 empirical clock findings](ohlcv_clock_findings.md) for the frozen
+baseline and future research notebook scope.
