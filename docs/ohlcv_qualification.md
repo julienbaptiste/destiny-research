@@ -301,3 +301,92 @@ peak memory separately. No historical generation is authorized by C.6.
 Stop on unresolved dependencies or changed evidence and explicitly replan.
 No causal release policy, completeness beyond observed tapes, concurrent
 writer guarantee or new empirical strategy claim is established by this gate.
+
+
+## RD.3.D.1 — Historical campaign runner
+
+Stop all upstream and competing writers. Store the five original C.1–C.5
+JSON files in DATA_ROOT/audits/qualification_baseline/rd3c_ohlcv. The CLI
+verifies the exact frozen byte hashes (as recorded in Internal C.6) before
+parsing, and verifies all semantic report linkage and the current full
+source revision digest. No baseline mutation. Use the same clean Git
+checkout and dependency environment as the approved production candidate.
+
+First run the default, plan-only command (includes preflight):
+
+```bash
+python tests/validation/materialize_ohlcv_history.py
+```
+
+This checks independent discovery, original canary hashes, the exact output
+inventory and every planned key/dependency/action against the independent
+catalogue. Expected initial global plan: 23,721 BUILD/MISSING and 39
+SKIP/UP_TO_DATE. No OHLCV writes or index publication. It persists a unique
+report and plan rows under audits/qualification/rd3d/<campaign_uuid>/.
+The plan-only ID is evidence, not a token reusable by another process.
+
+After the operator reviews the plan-only result and authorizes D.2/D.3,
+rerun with --execute. A new complete plan is generated and persisted before
+the prompt; the operator types its exact plan ID in the same process.
+Only missing/full with BUILD/MISSING or SKIP/UP_TO_DATE is allowed.
+No force, stale repair, overwrite or competing writer. The executor retains
+its native production audit journal. If any failure, inspect that journal
+and the campaign report before deciding to resume. --resume permits
+additional existing canonical outputs only if their full verification
+passes; original canaries must still match C.3 byte hashes. Always make
+a fresh plan and obtain a new approval; no reuse of prior plan IDs.
+The campaign does not silently delete staging files or repair invalid ones.
+
+After execution, check every outcome against its exact approved key and
+action, unchanged preexisting output stat identities and source snapshots.
+Independently walk all expected outputs, verify physical schemas and lineage,
+hash each file, check footer and actual projected row counters, order,
+alignment, empty partitions and exact count/volume totals per product and
+frequency against C.4/C.5. Persist each result to reconciled_partitions.jsonl.
+The final production full plan must exactly validate all 17 fields and
+return SKIP/UP_TO_DATE for every key; it is not executed (no redundant
+full-corpus no-op writes). The original canaries are also requalified using
+the independent DuckDB exact oracle. This is independent exhaustive
+physical/counter reconciliation plus production full exact verification,
+not an independent DuckDB 17-field oracle for every historical bar.
+
+The report records preflight, baseline hashes, plans, native run ID/path,
+publication metrics, entire corpus counts, timings, final canary evidence
+and process peak RSS. The 2 GiB acceptance budget is checked before approval
+and after verification; it is not a hard memory cap. Preflight process RSS
+is separate. No runtime guarantee, corpus transaction or power-loss
+durability; atomic checkpoints and production audit journal support
+diagnosis and explicit replanning after interruption.
+
+## RD.3.D.6 — Historical materialization close-out (2026-12-03)
+
+Operator accepted D.1–D.6. Tested clean code head
+`fa5e3a580b4e1bbb1f4e1e0cd072524039915a18`: 817 preflight tests passed
+(99 safety-net, 718 normative). Historical missing/full campaign completed:
+23,721 publications and 39 original canaries preserved. Independent
+exhaustive file/schema/lineage/counter reconciliation passed for all
+23,760 outputs, with 6,945,019 bars including 16,863 empty partitions.
+Final full exact production verification returned 23,760 SKIP/UP_TO_DATE;
+the plan was intentionally not executed. All 39 independent exact DuckDB
+canary comparisons passed and their original SHA-256 remained unchanged.
+Source revisions and frozen C.6 evidence matched. Peak runner RSS
+917,721,088 bytes; campaign 2,972.507 s plus 19.264 s preflight.
+No production module changes in this PR. Final documentation-only commit
+does not claim a fresh test execution. Private Internal audit retains
+the report hashes and exact metrics; preserve the native generation audit,
+campaign directory (initial/final plans and reconciled_partitions.jsonl)
+and original plan-only and materialization JSON files in durable private
+storage, not in Git.
+
+The gate qualifies the observed Trades corpus, not upstream acquisition
+completeness, transitive MBO freshness, or causal bar availability.
+Independent exact 17-field oracle covers the canaries; production exact
+validation covers every historical bar. No all-corpus executed no-op,
+concurrent-writer guarantee or power-loss durability claim. Retain the
+existing engine; the largest measured build component is unallocated
+overhead, not yet a profiled bottleneck. Investigate only if operational
+cost warrants it. For subsequent maintenance use the regular planning
+and execution API, not this frozen-baseline historical runner.
+MBP-N requires its own approved contract and L1 parity, provider atomic
+event-group semantics and bounded-memory depth reconstruction. Reuse
+operational patterns, not OHLCV aggregation logic.
