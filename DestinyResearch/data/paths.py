@@ -1,10 +1,11 @@
 """Dataset registry and physical partition resolution.
 
-A file date is a provider partition label, never an inferred trading date.
+MBO/MBP-1/Trades use provider file dates; OHLCV uses UTC bar dates.
+Neither is an inferred exchange trading date.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ from typing import Literal
 
 from config import DATA_ROOT
 from ingestion.market_config import MARKET_CONFIG
+from .derived.intervals import IntervalLike, parse_interval
 
 Dataset = Literal["mbo", "mbp1", "trades"]
 DateLike = str | date
@@ -33,12 +35,27 @@ DATASETS = MappingProxyType({
     "trades": DatasetSpec("derived/trades", "trades", "Canonical trade prints"),
 })
 
+# Reserve the OHLCV layout without advertising a reader before RD.3.B.
+_OHLCV_SPEC = DatasetSpec("derived/ohlcv", "ohlcv", "Final event-time trade bars", "ts_start")
+
 
 def dataset_spec(dataset: str) -> DatasetSpec:
     try:
         return DATASETS[dataset]
     except KeyError as exc:
         raise ValueError(f"Unknown dataset {dataset!r}; use {list(DATASETS)}") from exc
+
+
+def _layout_spec(dataset: str, interval: IntervalLike | None) -> DatasetSpec:
+    """Resolve the physical layout, including not-yet-public OHLCV paths."""
+    if dataset == "ohlcv":
+        if interval is None:
+            raise ValueError("OHLCV requires an explicit interval")
+        canonical = parse_interval(interval).name
+        return replace(_OHLCV_SPEC, layer=f"{_OHLCV_SPEC.layer}/interval={canonical}")
+    if interval is not None:
+        raise ValueError("interval is only supported for OHLCV")
+    return dataset_spec(dataset)
 
 
 def parse_date(value: DateLike) -> date:
@@ -79,8 +96,9 @@ def _product_dir_for_spec(spec: DatasetSpec, product: str, data_root: RootLike) 
             f"venue={cfg['exchange']}" / f"product={product}")
 
 
-def product_dir(dataset: str, product: str, data_root: RootLike = None) -> Path:
-    return _product_dir_for_spec(dataset_spec(dataset), product, data_root)
+def product_dir(dataset: str, product: str, data_root: RootLike = None, *,
+                interval: IntervalLike | None = None) -> Path:
+    return _product_dir_for_spec(_layout_spec(dataset, interval), product, data_root)
 
 
 def _partition_path_for_spec(spec: DatasetSpec, contract: str, day: date,
@@ -90,10 +108,11 @@ def _partition_path_for_spec(spec: DatasetSpec, contract: str, day: date,
             f"{contract}_{day:%Y%m%d}_{spec.suffix}.parquet")
 
 
-def partition_path(dataset: str, contract: str, day: DateLike, data_root: RootLike = None) -> Path:
-    """Build the exact physical partition path without reading data."""
+def partition_path(dataset: str, contract: str, day: DateLike, data_root: RootLike = None, *,
+                   interval: IntervalLike | None = None) -> Path:
+    """Resolve a file path; OHLCV requires an interval and a UTC date."""
     d = parse_date(day)
-    return _partition_path_for_spec(dataset_spec(dataset), contract, d, data_root)
+    return _partition_path_for_spec(_layout_spec(dataset, interval), contract, d, data_root)
 
 
 def trades_partition_path(contract: str, day: DateLike, data_root: RootLike = None) -> Path:
@@ -101,16 +120,23 @@ def trades_partition_path(contract: str, day: DateLike, data_root: RootLike = No
     return partition_path("trades", contract, day, data_root)
 
 
-def partition_files(dataset: str, contract: str, data_root: RootLike = None) -> list[tuple[date, Path]]:
-    """Enumerate canonical files for one contract, ordered by physical date."""
-    spec = dataset_spec(dataset)
-    base = product_dir(dataset, product_from_contract(contract), data_root) / f"contract={contract}"
+def ohlcv_partition_path(contract: str, day: DateLike, interval: IntervalLike,
+                         data_root: RootLike = None) -> Path:
+    """Resolve an OHLCV destination using its canonical UTC-date layout."""
+    return partition_path("ohlcv", contract, day, data_root, interval=interval)
+
+
+def partition_files(dataset: str, contract: str, data_root: RootLike = None, *,
+                    interval: IntervalLike | None = None) -> list[tuple[date, Path]]:
+    """Enumerate canonical files ordered by date, for one explicit interval if OHLCV."""
+    spec = _layout_spec(dataset, interval)
+    base = _product_dir_for_spec(spec, product_from_contract(contract), data_root) / f"contract={contract}"
     result = []
     for path in base.glob(f"year=*/month=*/{contract}_*_{spec.suffix}.parquet"):
         match = re.fullmatch(rf"{re.escape(contract)}_([0-9]{{8}})_{re.escape(spec.suffix)}\.parquet", path.name)
         if match and path.is_file():
             day = parse_date(match[1])
-            if path != partition_path(dataset, contract, day, data_root):
+            if path != _partition_path_for_spec(spec, contract, day, data_root):
                 raise ValueError(f"Partition path/date mismatch: {path}")
             result.append((day, path))
     return sorted(result)
