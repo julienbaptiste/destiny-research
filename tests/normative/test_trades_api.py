@@ -204,5 +204,7 @@ def test_inventory_coverage_and_parity_metadata_only(tmp_path, build, monkeypatc
     assert derived["files"] == 5
     assert derived["bytes"] == sum(n for p, n in before.items()
                                    if p.is_relative_to(tmp_path / "derived"))
-    assert not any("ohlcv" in r["path"] for r in result.partitions.to_pylist())
+    # OHLCV is now registered; malformed paths are reported, never paired with MBO.
+    invalid = [r for r in result.partitions.to_pylist() if r["dataset"] == "ohlcv"]
+    assert len(invalid) == 1 and invalid[0]["status"] == "invalid_path"
     assert {p: p.stat().st_size for p in tmp_path.rglob("*") if p.is_file()} == before

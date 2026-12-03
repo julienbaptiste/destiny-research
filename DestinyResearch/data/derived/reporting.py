@@ -66,9 +66,14 @@ class AuditJournal:
     """One exclusive run directory; initial artifacts precede all data writes."""
 
     def __init__(self, plan: GenerationPlan, run_id: str, generator: GeneratorIdentity,
-                 *, started_at: str, on_error: str, compression: str):
+                 *, started_at: str, on_error: str, compression: str,
+                 dataset: str = "trades", schema_version: str = TRADES_SCHEMA_VERSION,
+                 contract_version: str = TRADES_CONTRACT_VERSION,
+                 extra_metadata: dict | None = None):
+        if dataset not in ("trades", "ohlcv"):
+            raise ValueError("Unsupported generation audit dataset")
         self.root = plan.data_root
-        self.directory = self.root / "audits" / "generation" / "trades" / run_id
+        self.directory = self.root / "audits" / "generation" / dataset / run_id
         self._journal = None
         # The file-leaf checker also verifies every parent directory.
         check_partition_path(self.root, self.directory / "run.json", allow_missing=True)
@@ -79,14 +84,15 @@ class AuditJournal:
         for key in ("start", "end"):
             scope[key] = scope[key].isoformat() if scope[key] is not None else None
         _write_json(self.root, self.directory / "run.json", {
-            "report_version": "1.0.0", "dataset": "trades", "run_id": run_id,
+            "report_version": "1.0.0", "dataset": dataset, "run_id": run_id,
             "plan_id": plan.plan_id, "plan_created_at_utc": plan.created_at_utc.isoformat(),
             "started_at_utc": started_at, "data_root": str(plan.data_root),
             "scope": scope, "mode": plan.mode, "verification": plan.verification,
             "batch_size": plan.batch_size, "compression": compression, "workers": 1,
             "on_error": on_error, "generator": asdict(generator),
-            "schema_version": TRADES_SCHEMA_VERSION, "contract_version": TRADES_CONTRACT_VERSION,
+            "schema_version": schema_version, "contract_version": contract_version,
             "planned_partitions": plan.partitions.num_rows,
+            **({"dataset_metadata": extra_metadata} if extra_metadata is not None else {}),
         })
         path = self.directory / "events.jsonl"
         check_partition_path(self.root, path, allow_missing=True)

@@ -74,10 +74,9 @@ def test_missing_or_misplaced_interval_fails(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_legacy_paths_and_public_registry_are_unchanged(tmp_path):
-    # Do not advertise OHLCV readers until the operator integration milestone.
-    assert set(dr.datasets()) == {"mbo", "mbp1", "trades"}
-    with pytest.raises(ValueError, match="Unknown dataset"):
+def test_legacy_paths_and_public_registry(tmp_path):
+    assert set(dr.datasets()) == {"mbo", "mbp1", "trades", "ohlcv"}
+    with pytest.raises(ValueError, match="explicit interval"):
         dr.read("ohlcv", "ESZ25", date="20251001", data_root=tmp_path)
     suffix = Path("provider=databento/venue=CME/product=ES/contract=ESZ25/year=2025/month=10")
     for dataset, layer in (("mbo", "normalized"), ("mbp1", "reconstructed"),

@@ -24,7 +24,8 @@ EXPECTED = pa.schema([pa.field(f.name, f.type, nullable=False) for f in EXPECTED
 
 def test_ohlcv_v1_schema():
     assert OHLCV_SCHEMA.equals(EXPECTED, check_metadata=True)
-    assert OHLCV_SCHEMA_VERSION == OHLCV_CONTRACT_VERSION == "1.0.0"
+    assert OHLCV_SCHEMA_VERSION == "1.0.0"
+    assert OHLCV_CONTRACT_VERSION == "1.0.1"
 
 
 def test_empty_ohlcv_parquet(tmp_path):

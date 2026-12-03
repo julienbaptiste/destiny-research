@@ -80,6 +80,8 @@ def test_run_all_twice_never_prompts_or_executes(local_notebook, monkeypatch):
 
     monkeypatch.setattr(builtins, "input", forbidden)
     monkeypatch.setattr(dr, "execute_trades_plan", forbidden)
+    monkeypatch.setattr(dr, "execute_ohlcv_plan", forbidden)
+    monkeypatch.setattr(dr, "plan_ohlcv", forbidden)
     monkeypatch.setattr(pq.ParquetFile, "iter_batches", forbidden)
     _run_all(notebook, ns)
     first_id = ns["plan"].plan_id
@@ -88,6 +90,8 @@ def test_run_all_twice_never_prompts_or_executes(local_notebook, monkeypatch):
     assert ns["plan"].partitions["action"].to_pylist() == ["BUILD"]
     assert ns["generation_report"] is None
     assert callable(ns["run_approved_plan"])
+    assert ns["ohlcv_plan"] is None and ns["ohlcv_report"] is None
+    assert callable(ns["run_approved_ohlcv_plan"])
     assert _snapshot(root) == before
     assert not (root / "derived").exists() and not (root / "audits").exists()
     assert all(len(frame) <= 100 for frame in shown)
@@ -175,3 +179,35 @@ def test_failed_replanning_clears_previous_plan(local_notebook):
     assert ns["plan"] is None and ns["generation_report"] is None
     with pytest.raises(RuntimeError, match="No executable plan"):
         ns["run_approved_plan"]()
+
+
+def test_ohlcv_manual_approval_consumes_plan(local_notebook, monkeypatch):
+    from test_ohlcv_freshness import tape, DAY as UTC_DAY, D
+    notebook, ns, root, _ = local_notebook
+    tape(root, UTC_DAY, [D])
+    builder = importlib.import_module("DestinyResearch.data.derived.build_ohlcv")
+    monkeypatch.setattr(builder, "resolve_git_identity",
+                        lambda *a, **k: GeneratorIdentity("1.0.1", "b"*40))
+    _run_all(notebook, ns)
+    assert ns["ohlcv_plan"] is None
+    ns["OHLCV_ENABLE_PLANNING"] = True
+    ns["ohlcv_config"] = dict(contracts=[CONTRACT], date=UTC_DAY, intervals=["1m"])
+    _run_cell(notebook, ns, "ohlcv-plan")
+    approved = ns["ohlcv_plan"]
+    assert approved.executable
+    assert not (root/"audits").exists()
+    monkeypatch.setattr(builtins, "input", lambda prompt: "wrong")
+    with pytest.raises(ValueError, match="Confirmation"):
+        ns["run_approved_ohlcv_plan"]()
+    assert ns["ohlcv_plan"] is approved and ns["ohlcv_report"] is None
+    monkeypatch.setattr(builtins, "input", lambda prompt: approved.plan_id)
+    report = ns["run_approved_ohlcv_plan"]()
+    assert report.status == "COMPLETED"
+    assert report.summary["published"] == 1
+    assert ns["ohlcv_plan"] is None and ns["ohlcv_report"] is report
+    _run_cell(notebook, ns, "ohlcv-report")
+    with pytest.raises(RuntimeError, match="No executable OHLCV plan"):
+        ns["run_approved_ohlcv_plan"]()
+    _run_all(notebook, ns)
+    assert ns["ohlcv_plan"] is None and ns["ohlcv_report"] is None
+    assert len(list((root/"audits"/"generation"/"ohlcv").iterdir())) == 1

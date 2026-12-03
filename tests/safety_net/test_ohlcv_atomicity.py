@@ -22,7 +22,7 @@ D = (date(2025, 10, 1) - date(1970, 1, 1)).days * 86_400_000_000_000
 
 @pytest.fixture
 def identity(monkeypatch):
-    value = GeneratorIdentity("1.0.0", "a"*40)
+    value = GeneratorIdentity("1.0.1", "a"*40)
     monkeypatch.setattr(builder, "resolve_git_identity", lambda *a, **k: value)
     return value
 
@@ -145,7 +145,7 @@ def test_failure_preserves_destination(tmp_path, identity, monkeypatch, fault, e
     elif fault == "replace":
         monkeypatch.setattr(atomic.os, "replace", fail)
     elif fault == "git":
-        identities = iter([identity, GeneratorIdentity("1.0.0", "d"*40)])
+        identities = iter([identity, GeneratorIdentity("1.0.1", "d"*40)])
         monkeypatch.setattr(builder, "resolve_git_identity", lambda *a, **k: next(identities))
     else:
         validate = builder.validate_staged_ohlcv

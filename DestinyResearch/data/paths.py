@@ -16,7 +16,7 @@ from config import DATA_ROOT
 from ingestion.market_config import MARKET_CONFIG
 from .derived.intervals import IntervalLike, parse_interval
 
-Dataset = Literal["mbo", "mbp1", "trades"]
+Dataset = Literal["mbo", "mbp1", "trades", "ohlcv"]
 DateLike = str | date
 RootLike = str | Path | None
 
@@ -33,10 +33,8 @@ DATASETS = MappingProxyType({
     "mbo": DatasetSpec("normalized", "mbo", "Canonical market-by-order events"),
     "mbp1": DatasetSpec("reconstructed", "mbp1", "Atomic top-of-book snapshots"),
     "trades": DatasetSpec("derived/trades", "trades", "Canonical trade prints"),
+    "ohlcv": DatasetSpec("derived/ohlcv", "ohlcv", "Final event-time trade bars", "ts_start"),
 })
-
-# Reserve the OHLCV layout without advertising a reader before RD.3.B.
-_OHLCV_SPEC = DatasetSpec("derived/ohlcv", "ohlcv", "Final event-time trade bars", "ts_start")
 
 
 def dataset_spec(dataset: str) -> DatasetSpec:
@@ -47,12 +45,13 @@ def dataset_spec(dataset: str) -> DatasetSpec:
 
 
 def _layout_spec(dataset: str, interval: IntervalLike | None) -> DatasetSpec:
-    """Resolve the physical layout, including not-yet-public OHLCV paths."""
+    """Resolve the physical layout, including interval-specific OHLCV paths."""
     if dataset == "ohlcv":
         if interval is None:
             raise ValueError("OHLCV requires an explicit interval")
         canonical = parse_interval(interval).name
-        return replace(_OHLCV_SPEC, layer=f"{_OHLCV_SPEC.layer}/interval={canonical}")
+        spec = DATASETS["ohlcv"]
+        return replace(spec, layer=f"{spec.layer}/interval={canonical}")
     if interval is not None:
         raise ValueError("interval is only supported for OHLCV")
     return dataset_spec(dataset)

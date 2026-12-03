@@ -18,7 +18,8 @@ import pyarrow.parquet as pq
 
 from config import DATA_ROOT
 from DestinyResearch.data.catalog import products
-from DestinyResearch.data.derived.schemas import TRADES_SCHEMA
+from DestinyResearch.data.derived.schemas import OHLCV_SCHEMA, TRADES_SCHEMA
+from DestinyResearch.data.derived.intervals import parse_interval
 from DestinyResearch.data.paths import (
     DATASETS, parse_date, partition_path, product_config, product_from_contract,
 )
@@ -30,7 +31,8 @@ _LAYERS = (
     "features", "metadata", "audits", "old_normalized", "old_reconstructed",
 )
 _LEGACY = {"old_normalized": "mbo", "old_reconstructed": "mbp1"}
-_ACTIVE = {"normalized": "mbo", "reconstructed": "mbp1", "derived/trades": "trades"}
+_ACTIVE = {"normalized": "mbo", "reconstructed": "mbp1", "derived/trades": "trades",
+           "derived/ohlcv": "ohlcv"}
 _GOOD = {"ok", "empty"}
 
 _LAYER_SCHEMA = pa.schema([
@@ -40,7 +42,7 @@ _LAYER_SCHEMA = pa.schema([
 _PARTITION_SCHEMA = pa.schema([
     ("dataset", pa.string()), ("file_kind", pa.string()), ("path", pa.string()),
     ("provider", pa.string()), ("venue", pa.string()), ("product", pa.string()),
-    ("contract", pa.string()), ("partition_date", pa.string()),
+    ("contract", pa.string()), ("partition_date", pa.string()), ("interval", pa.string()),
     ("bytes", pa.int64()), ("n_rows", pa.int64()), ("n_row_groups", pa.int64()),
     ("status", pa.string()), ("error", pa.string()),
 ])
@@ -70,7 +72,7 @@ _LEGACY_SCHEMA = pa.schema([
 ])
 _COVERAGE_FIELDS = [
     ("dataset", pa.string()), ("provider", pa.string()), ("venue", pa.string()),
-    ("product", pa.string()),
+    ("product", pa.string()), ("interval", pa.string()),
 ]
 _COVERAGE_METRICS = [
     ("contracts", pa.int64()), ("physical_dates", pa.int64()),
@@ -159,7 +161,15 @@ def _identity(root: Path, layer: str, dataset: str, path: Path,
     day = parse_date(label)
     product = product_from_contract(contract)
     cfg = product_config(product)
-    expected = partition_path(dataset, contract, day, root)
+    interval = None
+    if dataset == "ohlcv":
+        parts = path.relative_to(root / "derived/ohlcv").parts
+        if not parts or not parts[0].startswith("interval="):
+            raise ValueError("Missing canonical OHLCV interval directory")
+        interval = parts[0].removeprefix("interval=")
+        if parse_interval(interval).name != interval:
+            raise ValueError("Noncanonical OHLCV interval directory")
+    expected = partition_path(dataset, contract, day, root, interval=interval)
     # Map a legacy directory or rejected sidecar to its canonical identity.
     if rejected:
         expected = expected.with_name(expected.name.removesuffix("_mbo.parquet")
@@ -168,7 +178,7 @@ def _identity(root: Path, layer: str, dataset: str, path: Path,
     if path != expected:
         raise ValueError("Partition directory, instrument registry or date mismatch")
     return dict(provider=cfg["provider"], venue=cfg["exchange"], product=product,
-                contract=contract, partition_date=day.isoformat())
+                contract=contract, partition_date=day.isoformat(), interval=interval)
 
 
 def _expected_schema(dataset: str, rejected: bool) -> pa.Schema:
@@ -178,6 +188,8 @@ def _expected_schema(dataset: str, rejected: bool) -> pa.Schema:
         return NORMALIZED_MBO_SCHEMA
     if dataset == "trades":
         return TRADES_SCHEMA
+    if dataset == "ohlcv":
+        return OHLCV_SCHEMA
     # Import only when inspecting MBP-1; do not invoke reconstruction.
     from reconstruction.build_mbp1 import MBP1_SCHEMA
     return MBP1_SCHEMA
@@ -202,6 +214,11 @@ def _inspect(root: Path, layer: str, dataset: str, path: Path, size: int,
         ):
             row.update(status="invalid_schema", error="Canonical Arrow schema mismatch")
         else:
+            if dataset == "ohlcv":
+                # Local import avoids coupling the inventory traversal to planning.
+                from DestinyResearch.data.derived.ohlcv_metadata import read_ohlcv_footer
+                read_ohlcv_footer(meta, contract=row["contract"], utc_date=row["partition_date"],
+                                  interval=row["interval"])
             row["status"] = "empty" if meta.num_rows == 0 else "ok"
     except (OSError, pa.ArrowException, ValueError) as exc:
         row.update(status="footer_error", error=str(exc))
@@ -229,7 +246,9 @@ def _metrics(rows: list[dict]) -> dict:
 def inventory(*, data_root: str | Path | None = None) -> DataInventory:
     """Inventory configured data layers without decoding event columns.
 
-    MBO, MBP-1 and Trades Only footers are checked against physical schemas.
+    MBO, MBP-1, Trades Only and OHLCV footers are checked against physical schemas.
+    OHLCV also checks its lineage metadata; coverage is grouped by interval and
+    partition_date denotes UTC bar dates. No OHLCV physical-date parity is inferred.
     trades_parity describes observed MBO/tape keys and footer validity only;
     it is not a freshness, lineage or event-level validation result. Other
     derived datasets are counted on disk only. Legacy files are checked for
@@ -275,11 +294,13 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
                                        file_kind="other", path=_relative(root, path),
                                        bytes=size, status="unclassified_file"))
                 continue
-            # Walk derived/ only once; inspect its registered trades subtree.
+            # Walk derived/ only once; inspect its registered dataset subtrees.
             # Keep layer capacity totals inclusive of future derived datasets.
             active_layer = layer
             if layer == "derived" and path.is_relative_to(root / "derived" / "trades"):
                 active_layer = "derived/trades"
+            elif layer == "derived" and path.is_relative_to(root / "derived" / "ohlcv"):
+                active_layer = "derived/ohlcv"
             if active_layer in _ACTIVE:
                 row = _inspect(root, active_layer, _ACTIVE[active_layer], path, size)
                 partitions.append(row)
@@ -305,30 +326,39 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
         _issue(issues, root, root, "no_complete_active_layer",
                "Check data root/mount; no completely traversed active layer", "warning")
 
-    by_dataset = {d: {} for d in _ACTIVE.values()}
+    # OHLCV has an extra interval dimension; keep legacy parity keys unchanged.
+    by_dataset = {d: {} for d in _ACTIVE.values() if d != "ohlcv"}
     by_product, by_contract = defaultdict(list), defaultdict(list)
+    observed_intervals = set()
     for row in partitions:
         if row["file_kind"] != "canonical" or "contract" not in row:
             continue
         dataset = row["dataset"]
-        by_dataset[dataset][_key(row)] = row
-        by_product[(dataset, row["product"])].append(row)
-        by_contract[(dataset, row["product"], row["contract"])].append(row)
+        interval = row.get("interval")
+        if dataset == "ohlcv":
+            observed_intervals.add(interval)
+        else:
+            by_dataset[dataset][_key(row)] = row
+        by_product[(dataset, interval, row["product"])].append(row)
+        by_contract[(dataset, interval, row["product"], row["contract"])].append(row)
 
-    if not any(by_dataset.values()):
+    if not any(by_dataset.values()) and not observed_intervals:
         _issue(issues, root, root, "no_canonical_partitions",
                "No canonical physical keys observed; verify the data root and mount")
 
     coverage, contract_coverage = [], []
-    for dataset in by_dataset:
+    groups = [(dataset, None) for dataset in by_dataset]
+    groups.extend(("ohlcv", interval) for interval in
+                  sorted(observed_intervals, key=lambda value: parse_interval(value).ns))
+    for dataset, interval in groups:
         for product in products():
             cfg = product_config(product)
-            coverage.append(dict(dataset=dataset, provider=cfg["provider"],
+            coverage.append(dict(dataset=dataset, interval=interval, provider=cfg["provider"],
                                  venue=cfg["exchange"], product=product,
-                                 **_metrics(by_product[(dataset, product)])))
-    for (dataset, product, contract), rows in sorted(by_contract.items()):
+                                 **_metrics(by_product[(dataset, interval, product)])))
+    for (dataset, interval, product, contract), rows in sorted(by_contract.items()):
         cfg = product_config(product)
-        contract_coverage.append(dict(dataset=dataset, provider=cfg["provider"],
+        contract_coverage.append(dict(dataset=dataset, interval=interval, provider=cfg["provider"],
                                       venue=cfg["exchange"], product=product,
                                       contract=contract, **_metrics(rows)))
 

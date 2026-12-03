@@ -65,7 +65,7 @@ def _fixture():
     ]
     metadata = ohlcv_footer_metadata(
         contract="ESZ25", utc_date=DAY, interval="1s", dependencies=deps,
-        generator=GeneratorIdentity("1.0.0", "a"*40), stats=stats,
+        generator=GeneratorIdentity("1.0.1", "a"*40), stats=stats,
         bar_count=2, generated_at_utc=datetime(2026,12,3,tzinfo=timezone.utc))
     return sources, rows, metadata
 

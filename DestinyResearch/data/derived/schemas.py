@@ -37,7 +37,7 @@ TRADES_SCHEMA: Final[pa.Schema] = pa.schema([
 
 # Explicit physical field order and types from RD.1.C.7.
 OHLCV_SCHEMA_VERSION: Final[str] = "1.0.0"
-OHLCV_CONTRACT_VERSION: Final[str] = "1.0.0"
+OHLCV_CONTRACT_VERSION: Final[str] = "1.0.1"
 
 OHLCV_SCHEMA: Final[pa.Schema] = pa.schema([
     pa.field("ts_start", pa.uint64(), nullable=False),

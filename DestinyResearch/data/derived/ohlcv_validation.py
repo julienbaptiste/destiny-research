@@ -122,7 +122,8 @@ def _rows(batch: pa.RecordBatch):
                  for name in names))
 
 
-def _reference(sources: Iterable[ValidationSource], footer: OHLCVFooter):
+def _reference(sources: Iterable[ValidationSource], footer: OHLCVFooter, *,
+               allow_stat_only_revision: bool = False):
     day_start = (footer.utc_date - _EPOCH).days * _DAY_NS
     day_end = day_start + _DAY_NS
     width = footer.interval_ns
@@ -201,7 +202,12 @@ def _reference(sources: Iterable[ValidationSource], footer: OHLCVFooter):
 
     if not anchor and not totals["target"][0]:
         raise OHLCVSourceIntegrityError("Target date has no physical anchor or observed event")
-    if dependency_manifest(footer.contract, dependencies) != footer.manifest:
+    manifest = dependency_manifest(footer.contract, dependencies)
+    # Existing immutable OHLCV footers retain the original stat observations.
+    # Only read-only freshness verification may accept a stat-only change.
+    matches = (manifest.revisions_sha256 == footer.manifest.revisions_sha256
+               if allow_stat_only_revision else manifest == footer.manifest)
+    if not matches:
         raise OHLCVSourceIntegrityError("Reference dependency manifest differs from staged lineage")
 
     stats = AggregationStatistics(
@@ -224,6 +230,7 @@ def validate_staged_ohlcv(
     sources: Iterable[ValidationSource], staged_path: Path, *,
     contract: str, utc_date: DateLike, interval: IntervalLike,
     expected_metadata: Mapping[str, str], batch_size: int = 100_000,
+    allow_stat_only_revision: bool = False,
 ) -> OHLCVFooter:
     """Compare every staged field to an independently reconstructed bar.
 
@@ -248,7 +255,7 @@ def validate_staged_ohlcv(
 
             # Exhaust the reference and the staged file; no sampled parity.
             try:
-                bars = _reference(sources, footer)
+                bars = _reference(sources, footer, allow_stat_only_revision=allow_stat_only_revision)
             except OHLCVIntegrityError:
                 raise
             except (OSError, pa.ArrowException, ValueError, OverflowError) as exc:
@@ -276,5 +283,5 @@ def validate_staged_ohlcv(
         return footer
     except OHLCVIntegrityError:
         raise
-    except (OSError, pa.ArrowException, ValueError, OverflowError) as exc:
+    except (pa.ArrowInvalid, ValueError, OverflowError) as exc:
         raise OHLCVIntegrityError(f"Staged OHLCV validation failed: {exc}") from exc

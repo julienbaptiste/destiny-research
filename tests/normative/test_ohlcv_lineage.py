@@ -24,7 +24,7 @@ from DestinyResearch.data.paths import partition_path
 DAY = "2025-10-01"
 D = (date(2025, 10, 1) - date(1970, 1, 1)).days * 86_400_000_000_000
 NOW = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
-GEN = GeneratorIdentity("1.0.0", "a"*40)
+GEN = GeneratorIdentity("1.0.1", "a"*40)
 
 
 def dep(day=DAY, *, rows=3, contract="ESZ25"):
@@ -69,6 +69,13 @@ def test_canonical_manifest_order_hash_and_revision():
     assert manifest.canonical_json == expected_json
     assert manifest.sha256 == hashlib.sha256(expected_json.encode("utf-8")).hexdigest()
     assert manifest == dependency_manifest("ESZ25", [a, b])
+    touched = dependency_manifest("ESZ25", [replace(a, mtime_ns=10), b])
+    assert touched.sha256 != manifest.sha256
+    assert touched.revisions_sha256 == manifest.revisions_sha256
+    logical = [{k: v for k, v in asdict(item).items() if k != "mtime_ns"} for item in (a, b)]
+    encoded = json.dumps(logical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert manifest.revisions_sha256 == hashlib.sha256(encoded.encode()).hexdigest()
+    assert dependency_manifest("ESZ25", [replace(a, sha256="d"*64), b]).revisions_sha256 != manifest.revisions_sha256
     for changed in (replace(a, sha256="c"*64), replace(a, mtime_ns=10),
                     replace(a, size_bytes=101), replace(a, row_count=2)):
         assert dependency_manifest("ESZ25", [changed, b]).sha256 != manifest.sha256
@@ -119,7 +126,7 @@ def test_metadata_roundtrip():
     assert footer.generator == GEN
     assert footer.generated_at_utc == NOW
     assert footer.bar_count == 1
-    assert OHLCV_GENERATOR_VERSION == "1.0.0"
+    assert OHLCV_GENERATOR_VERSION == "1.0.1"
     assert m["destiny.eligible.count"] == "2"
     assert m["destiny.excluded.snapshot.count"] == "2"
 
@@ -132,6 +139,7 @@ def test_metadata_roundtrip():
     ("destiny.generator.git_commit", "short"),
     ("destiny.generated_at_utc", "2026-12-03T10:00:00"),
     ("destiny.source.dependencies_sha256", "0"*64),
+    ("destiny.source.revisions_sha256", "0"*64),
     ("destiny.source.dependencies", "{}"), ("destiny.source.count", "02"),
     ("destiny.source.count", "1"), ("destiny.scanned.count", "6"),
     ("destiny.scanned.volume", "11"), ("destiny.target.count", "3"),
