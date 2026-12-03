@@ -116,3 +116,54 @@ baselines, unresolved discovery or changed source snapshots. One JSON file is
 sufficient for review; do not commit real-data results. RD.3.C.2/C.3 will add a
 batch campaign with per-key evidence, consolidated summary and explicit
 generation approval; no per-canary command sequence is needed.
+
+## RD.3.C.2 — Independent qualifier and campaign runner
+
+Stop all writers. Keep the approved C.1 JSON unchanged. After the candidate
+preflight passes, run the independent discovery-only campaign:
+
+```bash
+python tests/validation/run_ohlcv_campaign.py --manifest /tmp/rd3c_canaries.json \
+    > /tmp/rd3c_independent_discovery.json
+```
+The default mode never executes generation. It independently walks canonical
+physical tapes, hashes each file, checks Arrow schemas and immediate source
+footer identity, and obtains exact event-day counts and bounds via projected
+DuckDB SQL with integer division. It compares all C.1 product coverage
+metrics, exact selected dependencies and selected tape revisions, then
+validates selected tape physical order, nullability and total volume with
+Arrow batches. This is not a new independent MBO-to-tape qualification or
+exchange completeness check. Only the observed corpus is covered.
+
+The independent bar qualifier projects one canary's dependency set at a time
+into a bounded DuckDB session (one thread, 512MB buffer-manager memory limit,
+private temporary spill directory; not an RSS hard limit). It computes
+population/exclusion counters, OHLC ordered by event/physical file/ordinal,
+volumes, exact signed HUGEINT price-size sum, lateness and unreliable clock
+counts. Python Fraction rounds VWAP half-even exactly. Compare every field
+of every physical Arrow bar, all footer counters, canonical dependency JSON
+and revision digests. Source and destination snapshots must remain stable.
+No production temporal index, generator aggregation or production bar
+validator is used in the independent computation.
+
+RD.3.C.3 is a separate operator gate. Once C.2 is accepted, the generation
+campaign command is:
+
+```bash
+python tests/validation/run_ohlcv_campaign.py --manifest /tmp/rd3c_canaries.json \
+    --generate > /tmp/rd3c_campaign.json
+```
+It requests one interactive campaign ID, binding exact UTC keys, frequencies,
+source revisions and missing-only policy. The current API supports one exact
+date with a contract list, so each date group gets a fresh full plan, checked
+against the approved key set and source revisions. Only BUILD/MISSING and
+SKIP/UP_TO_DATE may proceed. The runner forwards the plan ID only within
+the approved scope. No force or overwrite. Any unresolved plan or generation
+failure stops further generation; already published files remain. Existing
+outputs require exact full freshness; --verify-only never generates. All
+39 independent per-key checks and generation reports are collected in a
+single JSON on stdout; progress and approval prompts use stderr. Production
+audit artifacts retain each generation run. On interruption, inspect audit
+files and replan; no corpus transaction or asynchronous resume. Do not commit
+local evidence. Full corpus scans repeat by date group; optimize only after
+measurement. Do not execute --generate before RD.3.C.3 approval.
