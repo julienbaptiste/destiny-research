@@ -167,3 +167,54 @@ audit artifacts retain each generation run. On interruption, inspect audit
 files and replan; no corpus transaction or asynchronous resume. Do not commit
 local evidence. Full corpus scans repeat by date group; optimize only after
 measurement. Do not execute --generate before RD.3.C.3 approval.
+
+## RD.3.C.4 — Full-corpus empirical clock audit
+
+Stop all writers. Keep the approved C.1 manifest unchanged. Run the preflight
+and then the read-only audit:
+
+```bash
+python tests/safety_net/run_candidate_preflight.py && \
+python tests/validation/audit_ohlcv_clocks.py --manifest /tmp/rd3c_canaries.json \
+    > /tmp/rd3c_clock_audit.json
+```
+The audit repeats independent discovery, validates the C.1 corpus totals,
+temporal profiles and selected tape revisions, and records a digest of every
+observed tape revision. It uses projected DuckDB reads, one contract at a
+time, with a single thread, 512MB buffer-manager memory limit (not a hard
+RSS bound) and a private temporary spill directory. No output bars, temporal
+index or source files are modified. Check available temporary storage; exact
+pooled quantiles may spill or use additional process memory.
+
+Report exact count/volume pairs for all, eligible and excluded prints,
+overlapping exclusion reasons, and overlapping clock anomalies on both
+all and eligible populations: zero event, zero receive, receive before event,
+equal clocks, bad receive flag and coarse event flag. For Databento, reliable
+means eligible with nonzero receive, receive >= event and no bad receive flag.
+Event zero is reported independently, not silently added as a new exclusion.
+For HKEX, all eligible clocks are unreliable for capture-lateness purposes;
+the descriptive signed SendTime minus event-time distribution includes only
+eligible nonzero clock pairs. The tape cannot distinguish an actual TradeTime
+from fallback to SendTime, so zero differences cannot establish zero latency.
+No capture-lateness estimates are made for HKEX.
+
+Report pooled per-product and per-provider discrete empirical quantiles
+(min, P50, P90, P99, P99.9, max) in integer nanoseconds; no averaging of
+quantiles across partitions. For 1s, 1m and 1d bars, report total eligible
+bars, bars containing at least one reliable print and, for Databento, exact
+print count, volume and affected-bar count at grace periods 0, 100us, 1ms,
+10ms, 100ms and 1s. A print is still late when ts_recv >= ts_end + grace:
+equality is counted as late, consistent with the V1 closing boundary.
+A bar is affected if at least one reliable eligible print satisfies the
+predicate, counted once per contract/bucket even across physical tapes.
+Unreliable prints cannot establish a release time. Count and volume fractions
+use reliable print populations; affected-bar fractions use both all eligible
+bars and bars with a reliable print. Undefined denominators yield null.
+HKEX cutoff metrics are null, not zero. Contract-level additive counters
+allow outlier identification; distribution quantiles are pooled separately.
+
+A PASS certifies audit execution and internal population consistency, not a
+latency SLO. No fixed grace period is selected or applied to OHLCV output.
+Review tails and impact before defining any downstream causal replay policy.
+Observed receive times exclude unobserved data acquisition, transport to the
+strategy, processing and publication delays. No live release guarantee.
