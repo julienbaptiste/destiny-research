@@ -26,7 +26,7 @@ from DestinyResearch.data.common.lineage import (
     SourceStat, SourceChangedError, assert_source_path_unchanged,
     assert_source_unchanged, fingerprint_source,
 )
-from DestinyResearch.data.paths import DateLike, RootLike, parse_date
+from DestinyResearch.data.paths import DateLike, RootLike, parse_date, product_dir, product_from_contract
 from DestinyResearch.tools.inventory import _files, _identity
 from .build_trades import partition_snapshot
 from .ohlcv_metadata import TapeDependency, tape_source_lineage
@@ -162,10 +162,15 @@ def _root(data_root: RootLike) -> Path:
     return root
 
 
-def _discover(root: Path):
-    """Narrow traversal of Trades Only, not every data lake layer."""
-    base = root/"derived"/"trades"
-    for parent in (root/"derived", base):
+def _discover(root: Path, *, contract: str | None = None):
+    """Traverse all tapes, or one canonical contract, including path guards."""
+    layer = root/"derived"/"trades"
+    base = layer
+    if contract is not None:
+        base = product_dir("trades", product_from_contract(contract), root)/f"contract={contract}"
+    parents = [root.joinpath(*base.relative_to(root).parts[:i])
+               for i in range(1, len(base.relative_to(root).parts)+1)]
+    for parent in parents:
         try:
             mode = parent.lstat().st_mode
         except FileNotFoundError:

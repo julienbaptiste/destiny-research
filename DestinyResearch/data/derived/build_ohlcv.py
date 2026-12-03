@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 import time
-from typing import Iterable, Iterator
+from typing import Callable, Iterable, Iterator
 
 import pyarrow.parquet as pq
 
@@ -122,6 +122,8 @@ def build_ohlcv_partition(
     batch_size: int = DEFAULT_BATCH_SIZE, compression: str = DEFAULT_COMPRESSION,
     overwrite: bool = False,
     expected_dependencies: Iterable[TapeDependency] | None = None,
+    _precondition: Callable[[], None] | None = None,
+    _generator: GeneratorIdentity | None = None,
 ) -> OHLCVBuildResult:
     """Build and independently validate one OHLCV file from explicit tapes.
 
@@ -145,6 +147,8 @@ def build_ohlcv_partition(
     if not root.is_dir():
         raise NotADirectoryError(root)
     destination = ohlcv_partition_path(contract, day, frequency, root)
+    if _precondition is not None:
+        _precondition()
     check_destination(root, destination, overwrite=overwrite)
     destination_before = partition_snapshot(root, destination)
     paths = {d: partition_path("trades", contract, d, root) for d in days}
@@ -159,6 +163,8 @@ def build_ohlcv_partition(
     ):
         raise BuildPreconditionError("Explicit source dates differ from approved dependencies")
     generator = _qualified_identity()
+    if _generator is not None and generator != _generator:
+        raise GeneratorContextError("Generator differs from approved run identity")
     timings = [0.0]
     observations: dict[date, _Observation] = {}
 
@@ -228,6 +234,10 @@ def build_ohlcv_partition(
 
         if _qualified_identity() != generator:
             raise GeneratorContextError("Generator Git identity changed during build")
+        if _precondition is not None:
+            # Recheck the approved dependency discovery after validation, not
+            # merely the explicit source list captured by the core builder.
+            _precondition()
         # Every reader/writer has closed successfully. Prepare metrics before
         # rename so metrics failures cannot masquerade as unpublished failures.
         output_size = temporary.stat().st_size
