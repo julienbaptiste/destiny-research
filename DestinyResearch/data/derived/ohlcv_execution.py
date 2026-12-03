@@ -6,7 +6,6 @@ are not rescanned per bar file. This is not a lock or a corpus transaction.
 """
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import asdict, replace
 import json
 import sys
@@ -19,7 +18,8 @@ import pyarrow as pa
 from DestinyResearch.data.common.lineage import SourceChangedError, SourceStat
 from DestinyResearch.data.paths import ohlcv_partition_path, parse_date
 from . import build_ohlcv as builder
-from .build_trades import BuildPreconditionError, GeneratorContextError, partition_snapshot
+from .build_trades import BuildPreconditionError, GeneratorContextError, partition_snapshot, _peak_rss_bytes
+from .ohlcv_reporting import summarize_ohlcv
 from .execution import AuditWriteError, _event, _failure
 from .ohlcv_freshness import FreshnessContext
 from .ohlcv_metadata import dependency_manifest
@@ -36,6 +36,7 @@ _REPORT_SCHEMA = pa.schema([
     ("reason_code", pa.string()), ("detail", pa.string()),
     ("started_at_utc", pa.string()), ("ended_at_utc", pa.string()),
     ("dependencies_sha256", pa.string()), ("revisions_sha256", pa.string()),
+    ("dependency_manifest_json", pa.string()),
     ("bar_count", pa.uint64()), ("input_size_bytes", pa.uint64()),
     ("output_size_bytes", pa.uint64()), ("statistics_json", pa.string()),
     ("fingerprint_seconds", pa.float64()), ("aggregation_seconds", pa.float64()),
@@ -131,6 +132,7 @@ def _initial_outcome(row):
 def _metrics(result):
     return dict(dependencies_sha256=result.dependencies_sha256,
                 revisions_sha256=result.revisions_sha256, bar_count=result.bar_count,
+                dependency_manifest_json=dependency_manifest(result.contract, result.dependencies).canonical_json,
                 input_size_bytes=result.input_size_bytes, output_size_bytes=result.output_size_bytes,
                 statistics_json=json.dumps(asdict(result.stats), sort_keys=True),
                 fingerprint_seconds=result.fingerprint_seconds,
@@ -303,14 +305,15 @@ def execute_ohlcv_plan(
             audit_errors.append(f"Cannot close journal: {exc}")
 
     table = pa.Table.from_pylist(rows, schema=_REPORT_SCHEMA)
-    counts = Counter(row["outcome"] for row in rows)
-    summary = {k.lower(): counts[k] for k in
-               ("PUBLISHED", "SKIPPED", "REPORTED", "FAILED", "UNKNOWN", "NOT_RUN")}
+    summary = summarize_ohlcv(rows, elapsed_seconds=time.perf_counter()-started)
+    peak = _peak_rss_bytes()
+    if peak is not None:
+        summary["peak_rss_bytes"] = max(peak, summary["peak_rss_bytes"] or 0)
+    if status == "COMPLETED" and not summary["unique_population_consistent"]:
+        status, stop_reason = "COMPLETED_WITH_ISSUES", "METRIC_POPULATION_MISMATCH"
     summary.update(run_id=run_id, plan_id=plan.plan_id, run_status=status,
                    stop_reason=stop_reason, index_status=index_status,
-                   planned=len(rows), processed=len(rows)-counts["NOT_RUN"],
-                   started_at_utc=started_at, ended_at_utc=utc_now(),
-                   elapsed_seconds=time.perf_counter()-started)
+                   started_at_utc=started_at, ended_at_utc=utc_now())
     try:
         journal.write_partitions(table)
     except (Exception, KeyboardInterrupt) as exc:

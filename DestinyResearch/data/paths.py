@@ -50,7 +50,8 @@ def _layout_spec(dataset: str, interval: IntervalLike | None) -> DatasetSpec:
         if interval is None:
             raise ValueError("OHLCV requires an explicit interval")
         canonical = parse_interval(interval).name
-        return replace(DATASETS["ohlcv"], layer=f"{_OHLCV_SPEC.layer}/interval={canonical}")
+        spec = DATASETS["ohlcv"]
+        return replace(spec, layer=f"{spec.layer}/interval={canonical}")
     if interval is not None:
         raise ValueError("interval is only supported for OHLCV")
     return dataset_spec(dataset)
