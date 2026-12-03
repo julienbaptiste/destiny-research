@@ -45,7 +45,7 @@ def es(tmp_path):
 
 def test_catalog_and_facade(es, capsys):
     root, day, _, _, _ = es
-    assert set(dr.datasets()) == {"mbo", "mbp1", "trades"}
+    assert set(dr.datasets()) == {"mbo", "mbp1", "trades", "ohlcv"}
     assert dr.products() == sorted(MARKET_CONFIG)
     assert dr.windows("NIY") == ["asia", "us"]
     assert dr.contracts("ES", date=day, data_root=root) == ["ESZ25"]
