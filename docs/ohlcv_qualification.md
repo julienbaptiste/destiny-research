@@ -87,3 +87,32 @@ exchange acquisition completeness, transitive MBO freshness, live release
 availability, historical corpus qualification or safety under concurrent
 writers. Real-data canaries and independent tape-to-bar reconciliation are
 separate RD.3.C gates.
+
+## RD.3.C.1 — Read-only real-corpus diagnostics and proposed canaries
+
+Stop all writers. From a clean checkout, run the preflight once and then
+the full observed Trades Only diagnostic:
+
+```bash
+python tests/safety_net/run_candidate_preflight.py && \
+python tests/validation/diagnose_ohlcv_corpus.py > /tmp/rd3c_canaries.json
+```
+The diagnostic hashes and projects all tape timestamps using the production
+temporal index in full mode without publishing it. It reports per-product
+physical-to-UTC date offsets (tape/date associations, not print counts),
+expected UTC target keys, anchor-only and multi-contributor keys. Retain the
+eleven RD.5.C baseline physical tapes (expected print counts checked; current
+hashes reported, not compared to historical audit hashes). Select deterministic
+stress cases per provider: multi-source, multi-UTC-date and largest cross-label
+offset, and supplement sparse HHI/MCH with higher print-count tapes if observed.
+NOT_OBSERVED is not a failed check or proof of absence beyond the observed corpus.
+Selection uses tape workload proxies, then exact projected target print counts
+for each selected dependency. Three frequencies are explicit; no calendar
+Cartesian product or front selection. The manifest is a proposal, not a plan
+ID or authorization to write. A subsequent independent qualifier must verify
+all source identities, temporal coverage and exact bar fields. No file writes
+apart from operator shell redirection; no index publication. Fail on missing
+baselines, unresolved discovery or changed source snapshots. One JSON file is
+sufficient for review; do not commit real-data results. RD.3.C.2/C.3 will add a
+batch campaign with per-key evidence, consolidated summary and explicit
+generation approval; no per-canary command sequence is needed.
