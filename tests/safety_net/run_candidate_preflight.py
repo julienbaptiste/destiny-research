@@ -112,6 +112,7 @@ def main() -> int:
                 "tests/normative/test_ohlcv_schema.py",
                 "tests/normative/test_ohlcv_intervals.py",
                 "tests/normative/test_ohlcv_paths.py",
+                "tests/normative/test_ohlcv_aggregation.py",
                 "tests/normative/test_trades_api.py",
                 "tests/normative/test_trades_freshness.py",
                 "tests/normative/test_trades_planning.py",
