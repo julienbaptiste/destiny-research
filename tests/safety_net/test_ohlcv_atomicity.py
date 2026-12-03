@@ -88,7 +88,9 @@ def test_success_idempotence_and_overwrite(tmp_path, identity):
     assert first.destination_path.read_bytes() == old
     second = build(tmp_path, source_dates=[NEXT, DAY], batch_size=100000, overwrite=True,
                    expected_dependencies=first.dependencies)
-    assert pq.read_table(second.destination_path).to_pylist() == rows
+    # Read physical columns only, without Hive partition inference.
+    with pq.ParquetFile(second.destination_path) as reader:
+        assert reader.read().to_pylist() == rows
     assert second.dependencies_sha256 == first.dependencies_sha256
     assert [p.read_bytes() for p in (a,b)] == before
     assert second.output_size_bytes == second.destination_path.stat().st_size
