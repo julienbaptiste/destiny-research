@@ -199,10 +199,11 @@ def discover(root, con, *, files_per_query=128):
             product = product_from_contract(contract)
             config = product_config(product)
             records[relative] = Tape(relative, contract, day, product, config["provider"],
-                                     config["exchange"], snapshot, count, volume, mbo_rows,
-                                     min((p[2] for p in parts), default=None),
-                                     max((p[3] for p in parts), default=None),
-                                     {p[0]:p[1] for p in parts})
+                                    config["exchange"], snapshot, count, volume, mbo_rows,
+                                    sha,
+                                    min((p[2] for p in parts), default=None),
+                                    max((p[3] for p in parts), default=None),
+                                    {p[0]:p[1] for p in parts})
     require(scan_paths(root) == found, "Corpus inventory changed during independent scan")
     return records, found
 
