@@ -357,3 +357,36 @@ and after verification; it is not a hard memory cap. Preflight process RSS
 is separate. No runtime guarantee, corpus transaction or power-loss
 durability; atomic checkpoints and production audit journal support
 diagnosis and explicit replanning after interruption.
+
+## RD.3.D.6 — Historical materialization close-out (2026-12-03)
+
+Operator accepted D.1–D.6. Tested clean code head
+`fa5e3a580b4e1bbb1f4e1e0cd072524039915a18`: 817 preflight tests passed
+(99 safety-net, 718 normative). Historical missing/full campaign completed:
+23,721 publications and 39 original canaries preserved. Independent
+exhaustive file/schema/lineage/counter reconciliation passed for all
+23,760 outputs, with 6,945,019 bars including 16,863 empty partitions.
+Final full exact production verification returned 23,760 SKIP/UP_TO_DATE;
+the plan was intentionally not executed. All 39 independent exact DuckDB
+canary comparisons passed and their original SHA-256 remained unchanged.
+Source revisions and frozen C.6 evidence matched. Peak runner RSS
+917,721,088 bytes; campaign 2,972.507 s plus 19.264 s preflight.
+No production module changes in this PR. Final documentation-only commit
+does not claim a fresh test execution. Private Internal audit retains
+the report hashes and exact metrics; preserve the native generation audit,
+campaign directory (initial/final plans and reconciled_partitions.jsonl)
+and original plan-only and materialization JSON files in durable private
+storage, not in Git.
+
+The gate qualifies the observed Trades corpus, not upstream acquisition
+completeness, transitive MBO freshness, or causal bar availability.
+Independent exact 17-field oracle covers the canaries; production exact
+validation covers every historical bar. No all-corpus executed no-op,
+concurrent-writer guarantee or power-loss durability claim. Retain the
+existing engine; the largest measured build component is unallocated
+overhead, not yet a profiled bottleneck. Investigate only if operational
+cost warrants it. For subsequent maintenance use the regular planning
+and execution API, not this frozen-baseline historical runner.
+MBP-N requires its own approved contract and L1 parity, provider atomic
+event-group semantics and bounded-memory depth reconstruction. Reuse
+operational patterns, not OHLCV aggregation logic.
