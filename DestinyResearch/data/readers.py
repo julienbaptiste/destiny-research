@@ -9,9 +9,10 @@ import pyarrow.parquet as pq
 
 from ingestion.research_windows import research_intervals
 from ingestion.sessions import SessionInterval
-from .derived.schemas import TRADES_SCHEMA
+from .derived.schemas import OHLCV_SCHEMA, TRADES_SCHEMA
+from .derived.intervals import IntervalLike
 from .filters import arrow_predicate
-from .paths import Dataset, DateLike, RootLike, dataset_spec, parse_date, partition_files, partition_path, product_from_contract
+from .paths import Dataset, DateLike, RootLike, _layout_spec, parse_date, partition_files, partition_path, product_from_contract
 
 
 def scan(
@@ -21,27 +22,31 @@ def scan(
     start_ns: int | None = None, end_ns: int | None = None,
     window: str | None = None, columns: Sequence[str] | None = None,
     batch_size: int = 100_000, data_root: RootLike = None,
+    interval: IntervalLike | None = None,
 ) -> pa.RecordBatchReader:
     """Stream selected Parquet rows using projection and predicate pushdown.
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1", "trades"}
+    dataset : {"mbo", "mbp1", "trades", "ohlcv"}
         Implemented data product (see datasets()).
     contract : str
         Explicit canonical contract; no automatic roll or front selection.
     date : str or datetime.date, optional
-        Select exactly one physical file date, not an exchange trading date.
+        Select one physical file date (UTC bar date for OHLCV), not a trading date.
     start, end : str or datetime.date, optional
         Inclusive range of physical partition dates. Only existing files are
         selected; absent partitions are not assumed to be exchange closures.
     start_ns, end_ns : int, optional
-        Absolute UTC receive-clock bounds, both required if either is set.
+        Absolute UTC bounds, both required if either is set. Events use the
+        receive clock; OHLCV requires full bar containment.
         When no partition dates are supplied, search all available files for
         this contract. Filtering is half-open and uses integer nanoseconds.
     window : str, optional
         Union of named Research windows for the selected physical dates. Requires
-        date or start/end. It filters the chosen files only; it is not a request
+        date or start/end. Window labels use the selected dates as local civil
+        dates; OHLCV filters whole bars in the selected UTC files only.
+        It is not a request
         for complete exchange trading-date coverage.
     columns : sequence of str, optional
         Projection; None reads all columns. The clock may be filtered even
@@ -50,6 +55,8 @@ def scan(
         Maximum rows per Arrow batch; not an absolute memory limit.
     data_root : str or pathlib.Path, optional
         Override the configured data root.
+    interval : str or int or BarInterval, optional
+        Required for OHLCV; forbidden for event datasets. Aliases canonicalize.
 
     Returns
     -------
@@ -59,7 +66,8 @@ def scan(
         not a causal replay contract across files. Trades Only returns the
         canonical fields without partition-local lineage; source_row_index
         resets in each file. Use partition_lineage() for an explicit partition.
-        Reading checks schema, not freshness or source-to-tape parity.
+        OHLCV returns sparse final event-time bars, not a causal release schedule.
+        Reading checks schema, not freshness or source-to-tape/bar parity.
 
     Raises
     ------
@@ -74,7 +82,7 @@ def scan(
     ...     for batch in reader:
     ...         print(batch.num_rows)
     """
-    spec = dataset_spec(dataset)
+    spec = _layout_spec(dataset, interval)
     product = product_from_contract(contract)
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch_size must be a positive integer")
@@ -88,10 +96,10 @@ def scan(
         raise ValueError("A Research window requires explicit partition dates")
     if date is not None:
         day = parse_date(date)
-        path = partition_path(dataset, contract, day, data_root)
+        path = partition_path(dataset, contract, day, data_root, interval=interval)
         selected = [(day, path)] if path.is_file() else []
     else:
-        selected = partition_files(dataset, contract, data_root)
+        selected = partition_files(dataset, contract, data_root, interval=interval)
         if start is not None:
             lo, hi = parse_date(start), parse_date(end)
             if lo > hi:
@@ -100,21 +108,22 @@ def scan(
     if not selected:
         raise FileNotFoundError(f"No {dataset} partitions for {contract} in requested scope")
     absolute = SessionInterval(start_ns, end_ns) if start_ns is not None else None
-    predicate = arrow_predicate((absolute,), spec.clock) if absolute else None
+    end_clock = "ts_end" if dataset == "ohlcv" else None
+    predicate = arrow_predicate((absolute,), spec.clock, end_clock=end_clock) if absolute else None
     if window is not None:
         intervals = tuple(i for day, _ in selected for i in research_intervals(product, day, window))
-        window_filter = arrow_predicate(intervals, spec.clock)
+        window_filter = arrow_predicate(intervals, spec.clock, end_clock=end_clock)
         predicate = window_filter if predicate is None else predicate & window_filter
     # Inspect only footers: reject schema drift instead of silently coercing.
     paths = [str(p) for _, p in selected]
-    if dataset == "trades":
-        # Validate even a single file against V1, not just against its peers.
-        # Use the canonical schema without partition-local lineage metadata.
-        # A multi-file table must never inherit the first file's fingerprint.
-        schema = TRADES_SCHEMA
+    if dataset in ("trades", "ohlcv"):
+        # Check even single-file reads against the canonical schema. Never
+        # attach one partition's lineage metadata to a multi-file result.
+        schema = TRADES_SCHEMA if dataset == "trades" else OHLCV_SCHEMA
         for path in paths:
             if not schema.equals(pq.read_schema(path), check_metadata=False):
-                raise ValueError(f"Inconsistent Trades Only Arrow schema: {path}")
+                name = "Trades Only" if dataset == "trades" else "OHLCV"
+                raise ValueError(f"Inconsistent {name} Arrow schema: {path}")
     else:
         schema = pq.read_schema(paths[0])
         for path in paths[1:]:
@@ -143,27 +152,31 @@ def read(
     start_ns: int | None = None, end_ns: int | None = None,
     window: str | None = None, columns: Sequence[str] | None = None,
     batch_size: int = 100_000, data_root: RootLike = None,
+    interval: IntervalLike | None = None,
 ) -> pa.Table:
     """Materialize selected market data as an Arrow table.
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1", "trades"}
+    dataset : {"mbo", "mbp1", "trades", "ohlcv"}
         Implemented data product (see datasets()).
     contract : str
         Explicit canonical contract; no automatic roll or front selection.
     date : str or datetime.date, optional
-        Select exactly one physical file date, not an exchange trading date.
+        Select one physical file date (UTC bar date for OHLCV), not a trading date.
     start, end : str or datetime.date, optional
         Inclusive range of physical partition dates. Only existing files are
         selected; absent partitions are not assumed to be exchange closures.
     start_ns, end_ns : int, optional
-        Absolute UTC receive-clock bounds, both required if either is set.
+        Absolute UTC bounds, both required if either is set. Events use the
+        receive clock; OHLCV requires full bar containment.
         When no partition dates are supplied, search all available files for
         this contract. Filtering is half-open and uses integer nanoseconds.
     window : str, optional
         Union of named Research windows for the selected physical dates. Requires
-        date or start/end. It filters the chosen files only; it is not a request
+        date or start/end. Window labels use the selected dates as local civil
+        dates; OHLCV filters whole bars in the selected UTC files only.
+        It is not a request
         for complete exchange trading-date coverage.
     columns : sequence of str, optional
         Projection; None reads all columns. The clock may be filtered even
@@ -172,6 +185,8 @@ def read(
         Maximum rows per Arrow batch; not an absolute memory limit.
     data_root : str or pathlib.Path, optional
         Override the configured data root.
+    interval : str or int or BarInterval, optional
+        Required for OHLCV; forbidden for event datasets. Aliases canonicalize.
 
     Returns
     -------
@@ -188,5 +203,5 @@ def read(
     """
     with scan(dataset, contract, date=date, start=start, end=end, start_ns=start_ns,
               end_ns=end_ns, window=window, columns=columns, batch_size=batch_size,
-              data_root=data_root) as reader:
+              data_root=data_root, interval=interval) as reader:
         return reader.read_all()

@@ -5,25 +5,28 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from DestinyResearch.data.catalog import contracts, dates, datasets, products, windows
-from DestinyResearch.data.paths import Dataset, DateLike, RootLike, dataset_spec, partition_files, partition_path, product_config
+from DestinyResearch.data.catalog import contracts, dates, datasets, products, windows, _materialized_intervals
+from DestinyResearch.data.derived.intervals import IntervalLike
+from DestinyResearch.data.paths import Dataset, DateLike, RootLike, _layout_spec, partition_files, partition_path, product_config
 
 if TYPE_CHECKING:
     import pandas as pd
 
 
 def schema(dataset: Dataset, contract: str | None = None, date: DateLike | None = None,
-           *, data_root: RootLike = None) -> pa.Schema:
+           *, data_root: RootLike = None, interval: IntervalLike | None = None) -> pa.Schema:
     """Read an actual Parquet footer without loading event rows.
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1", "trades"}
+    dataset : {"mbo", "mbp1", "trades", "ohlcv"}
         Data product.
     contract : str, optional
         Limit the sample to an explicit contract.
     date : str or datetime.date, optional
-        Exact partition date; requires contract.
+        Exact partition date (UTC for OHLCV); requires contract.
+    interval : str or int or BarInterval, optional
+        Required for OHLCV, forbidden otherwise.
     data_root : str or pathlib.Path, optional
         Override data root.
 
@@ -38,30 +41,31 @@ def schema(dataset: Dataset, contract: str | None = None, date: DateLike | None 
     >>> schema("mbo")
     >>> schema("mbp1", "ESZ25", "2025-10-01")
     """
-    dataset_spec(dataset)
+    _layout_spec(dataset, interval)
     if date is not None:
         if contract is None:
             raise ValueError("date requires contract")
-        return pq.read_schema(partition_path(dataset, contract, date, data_root))
+        return pq.read_schema(partition_path(dataset, contract, date, data_root, interval=interval))
     symbols = (contract,) if contract is not None else (
-        c for p in products() for c in contracts(p, dataset=dataset, data_root=data_root))
+        c for p in products() for c in contracts(p, dataset=dataset, data_root=data_root, interval=interval))
     for symbol in symbols:
-        paths = partition_files(dataset, symbol, data_root)
+        paths = partition_files(dataset, symbol, data_root, interval=interval)
         if paths:
             return pq.read_schema(paths[0][1])
     raise FileNotFoundError(f"No local files for {dataset}")
 
 
 def partition_lineage(dataset: Dataset, contract: str, date: DateLike,
-                      *, data_root: RootLike = None) -> dict[str, str]:
+                      *, data_root: RootLike = None, interval: IntervalLike | None = None) -> dict[str, str]:
     """Read Destiny-namespaced footer metadata for one physical partition.
 
+    OHLCV requires interval and uses a UTC date.
     This is metadata inspection, not proof of freshness or content integrity.
     Returns decoded UTF-8 keys/values exactly as stored, without the internal
     ARROW:schema entry. An older file without Destiny metadata returns {}.
     Missing or unreadable files and malformed UTF-8 raise explicitly.
     """
-    path = partition_path(dataset, contract, date, data_root)
+    path = partition_path(dataset, contract, date, data_root, interval=interval)
     metadata = pq.read_metadata(path).metadata or {}
     return {key.decode("utf-8"): value.decode("utf-8")
             for key, value in metadata.items() if key.startswith(b"destiny.")}
@@ -91,11 +95,15 @@ def show_info(product: str, *, data_root: RootLike = None) -> None:
 def overview(*, data_root: RootLike = None) -> None:
     """Print local partition coverage for each implemented dataset/product."""
     for dataset in datasets():
-        print(f"\n{dataset}")
-        for product in products():
-            available = dates(product, dataset=dataset, data_root=data_root)
-            span = f"{available[0]} — {available[-1]}" if available else "no data"
-            print(f"  {product:6s} {len(available):4d} dates  {span}")
+        intervals = _materialized_intervals(data_root) if dataset == "ohlcv" else (None,)
+        if not intervals:
+            print("\nohlcv — no materialized intervals")
+        for interval in intervals:
+            print(f"\n{dataset}" if interval is None else f"\n{dataset} ({interval}, UTC)")
+            for product in products():
+                available = dates(product, dataset=dataset, data_root=data_root, interval=interval)
+                span = f"{available[0]} — {available[-1]}" if available else "no data"
+                print(f"  {product:6s} {len(available):4d} dates  {span}")
 
 
 def help() -> None:
@@ -110,6 +118,10 @@ def help() -> None:
   partition_lineage("trades", "ESZ25", "2025-10-01")
   plan_trades(products=["ES"], mode="missing")  Read-only generation plan
   execute_trades_plan(plan, confirm_plan_id=plan.plan_id)  Explicit execution
+  plan_ohlcv(products=["ES"], intervals=["1s", "1m", "1d"])
+  execute_ohlcv_plan(plan, confirm_plan_id=plan.plan_id)
+  read("ohlcv", "ESZ25", date="2025-10-01", interval="1m")
+  partition_lineage("ohlcv", "ESZ25", "2025-10-01", interval="1m")
   read("trades", "ESZ25", date="2025-10-01")
   read("mbo", "ESZ25", date="2025-10-01")
   scan("mbo", "ESZ25", start="2025-10-01", end="2025-10-03")
@@ -126,7 +138,8 @@ def help() -> None:
   Roll functions use scheduled trading dates, prior-window information and
   metric="volume" (default) or "n_trades"; reference="exchange" is optional.
 Use Python's help(dr.read) or dr.read? in Jupyter for the full signature.
-Dates are physical partition labels. Use absolute UTC ns bounds for time queries.
+Dates are physical partition labels (UTC bar dates for OHLCV). OHLCV is final
+event-time data, not a causal release schedule. Time/window filters keep whole bars.
 """)
 
 
