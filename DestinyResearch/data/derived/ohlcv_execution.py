@@ -211,15 +211,12 @@ def execute_ohlcv_plan(
 
             def precondition():
                 _check_contract(root, contract, grouped.get(contract, ()), destination, expected_dest)
-                if builder._qualified_identity() != generator:
-                    raise GeneratorContextError("Git context changed during OHLCV run")
 
             _event(journal, dict(event="START", at_utc=utc_now(), contract=contract,
                                  utc_date=row["utc_date"], interval=row["interval"], action=row["action"]))
             active = i
             record["started_at_utc"] = utc_now()
             try:
-                precondition()
                 if row["action"] in ("BUILD", "REBUILD"):
                     result = builder.build_ohlcv_partition(
                         contract, day, row["interval"], source_dates=row["source_dates"],
@@ -230,6 +227,9 @@ def execute_ohlcv_plan(
                     record.update(outcome="PUBLISHED", reason_code="VALIDATED_AND_PUBLISHED")
                     record.update(_metrics(result))
                 else:
+                    precondition()
+                    if builder._qualified_identity() != generator:
+                        raise GeneratorContextError("Git context changed during OHLCV run")
                     record.update(outcome="REPORTED" if row["action"] == "REPORT" else "SKIPPED",
                                   reason_code=row["reason_code"], detail=row["detail"])
             except Exception as exc:
@@ -241,6 +241,8 @@ def execute_ohlcv_plan(
                 if not systemic and on_error == "continue":
                     try:
                         precondition()
+                        if builder._qualified_identity() != generator:
+                            raise GeneratorContextError("Git context changed after local failure")
                     except Exception as recheck:
                         systemic = True
                         record["reason_code"] = _failure(recheck)[0]
@@ -266,6 +268,8 @@ def execute_ohlcv_plan(
             # Catch changes in other contracts/new instruments during the run.
             # Already published partitions remain published; no corpus rollback.
             found, issues = _discover(root)
+            if builder._qualified_identity() != generator:
+                raise GeneratorContextError("Git context changed before run completion")
             if issues or tuple(sorted((p,s) for p,(_,s) in found.items())) != current.inventory:
                 status, stop_reason = "STOPPED", "DISCOVERY_CHANGED"
             elif any(r["outcome"] in ("FAILED", "REPORTED") for r in rows):

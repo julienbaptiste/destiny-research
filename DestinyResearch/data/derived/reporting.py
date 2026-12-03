@@ -92,7 +92,7 @@ class AuditJournal:
             "on_error": on_error, "generator": asdict(generator),
             "schema_version": schema_version, "contract_version": contract_version,
             "planned_partitions": plan.partitions.num_rows,
-            "dataset_metadata": extra_metadata or {},
+            **({"dataset_metadata": extra_metadata} if extra_metadata is not None else {}),
         })
         path = self.directory / "events.jsonl"
         check_partition_path(self.root, path, allow_missing=True)
