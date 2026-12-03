@@ -312,7 +312,8 @@ def _reconcile(root,paths,targets,expected,clocks,baseline,batch_size,emit):
 
 
 def materialize(root,reports,*,batch_size=100_000,execute=False,resume=False,
-                approve=_approve,checkpoint=lambda report:None,emit=lambda row:None):
+                approve=_approve,checkpoint=lambda report:None,emit=lambda row:None,
+                save_plan=lambda name,plan:None):
     started = time.perf_counter()
     report = dict(status="FAIL",stage="BASELINES",execute=execute,resume=resume,
                   approval=None,production_run=None,started_at_utc=datetime.now(timezone.utc).isoformat())
@@ -340,6 +341,7 @@ def materialize(root,reports,*,batch_size=100_000,execute=False,resume=False,
                 print("[RD.3.D] Fresh global missing/full plan",file=sys.stderr,flush=True)
                 plan,projection = _plan(root,targets,existing,batch_size)
                 report["historical_plan"] = projection
+                save_plan("initial_plan",plan)
                 require(scan_paths(root)==source_snapshot and _inventory(root,paths)==existing
                         and _check_canaries(root,baseline)==canaries,"Preapproval snapshot changed")
                 _memory_gate()
@@ -347,6 +349,8 @@ def materialize(root,reports,*,batch_size=100_000,execute=False,resume=False,
                     report.update(status="PASS",stage="PLAN_ONLY")
                 else:
                     report["approval"] = dict(plan_id=plan.plan_id,accepted=False)
+                    report["stage"]="APPROVAL"
+                    checkpoint(report)
                     print(json.dumps(projection,indent=2),file=sys.stderr,flush=True)
                     require(approve(plan.plan_id)==plan.plan_id,"Historical plan confirmation refused")
                     report["approval"]["accepted"]=True
@@ -362,7 +366,7 @@ def materialize(root,reports,*,batch_size=100_000,execute=False,resume=False,
                         elapsed_seconds=time.perf_counter()-t0)
                     projection["executed"]=True
                     checkpoint(report)
-                    require(result.status=="COMPLETED" and not result.audit_errors,
+                    require(result.plan_id==projection["plan_id"] and result.status=="COMPLETED" and not result.audit_errors,
                             "Historical execution incomplete; inspect production audit, then replan")
                     report["production_run"]["outcomes"] = _execution_report(result,projection,existing,set(paths.values()))
                     del result,plan
@@ -380,6 +384,7 @@ def materialize(root,reports,*,batch_size=100_000,execute=False,resume=False,
                     final,verification = _plan(root,targets,output_snapshot,batch_size)
                     require(verification["actions"]=={"SKIP":len(paths)},"Final plan not all SKIP")
                     report["final_plan"] = verification
+                    save_plan("final_plan",final)
                     del final
                     # DuckDB exact oracle remains independent on original canaries.
                     for t in {t.path:t for deps in selected.values() for t in deps}.values():
@@ -430,7 +435,6 @@ def main():
     commit = subprocess.check_output(["git","rev-parse","HEAD"],cwd=REPO,text=True).strip()
     if subprocess.check_output(["git","status","--porcelain"],cwd=REPO,text=True).strip():
         parser.error("Use a clean checkout")
-    reports = load_baselines(baseline_dir)
     directory = root/"audits"/"qualification"/"rd3d"/uuid4().hex
     require(directory.resolve()==directory,"Audit directory redirects outside canonical location")
     directory.mkdir(parents=True,exist_ok=False)
@@ -438,15 +442,27 @@ def main():
     provenance = dict(git_commit=commit,git_dirty=False,duckdb_version=duckdb.__version__,
                       pyarrow_version=pa.__version__,baseline_sha256=BASELINE_HASHES,
                       audit_dir=str(directory))
+    try:
+        reports = load_baselines(baseline_dir)
+    except Exception as exc:
+        report = dict(status="FAIL",stage="BASELINES",error=f"{type(exc).__name__}: {exc}",**provenance)
+        _write_report(path,report)
+        print(json.dumps(report,indent=2,sort_keys=True))
+        return 2
     tests = preflight()
     def checkpoint(report):
         _write_report(path,dict(**report,**provenance,preflight=tests))
+    def save_plan(name,plan):
+        # Persist the actual plan rows before approval, not a reusable token.
+        target = directory/(name+".parquet")
+        pq.write_table(plan.partitions,target.with_suffix(".tmp"),compression="zstd",write_page_checksum=True)
+        os.replace(target.with_suffix(".tmp"),target)
     with (directory/"reconciled_partitions.jsonl").open("x",encoding="utf-8") as stream:
         def emit(row):
             stream.write(json.dumps(row,sort_keys=True,allow_nan=False)+"\n")
             stream.flush()
         report = materialize(root,reports,batch_size=args.batch_size,execute=args.execute,
-                             resume=args.resume,checkpoint=checkpoint,emit=emit) if tests["status"]=="PASS" else dict(
+                             resume=args.resume,checkpoint=checkpoint,emit=emit,save_plan=save_plan) if tests["status"]=="PASS" else dict(
                              status="FAIL",stage="PREFLIGHT",error="Candidate preflight failed")
     checkpoint(report)
     print(json.dumps(dict(**report,**provenance,preflight=tests),indent=2,sort_keys=True,allow_nan=False))
