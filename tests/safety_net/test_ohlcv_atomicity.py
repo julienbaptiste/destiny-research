@@ -231,3 +231,28 @@ def test_reader_close_failure_blocks_publication(tmp_path, identity, monkeypatch
         build(tmp_path)
     assert not ohlcv_partition_path("ESZ25", DAY, "1s", tmp_path).exists()
     no_staging(tmp_path)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_staged_mutation_after_validation_blocks_publication(tmp_path, identity, monkeypatch, existing):
+    sources(tmp_path)
+    dest = ohlcv_partition_path("ESZ25", DAY, "1s", tmp_path)
+    old = b"previous destination"
+    if existing:
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(old)
+    validate = builder.validate_staged_ohlcv
+
+    def mutate(inputs, staged_path, **kwargs):
+        result = validate(inputs, staged_path, **kwargs)
+        staged_path.write_bytes(b"modified after successful validation")
+        return result
+
+    monkeypatch.setattr(builder, "validate_staged_ohlcv", mutate)
+    with pytest.raises(builder.BuildPreconditionError, match="Staged OHLCV file changed"):
+        build(tmp_path, overwrite=existing)
+    if existing:
+        assert dest.read_bytes() == old
+    else:
+        assert not dest.exists()
+    no_staging(tmp_path)

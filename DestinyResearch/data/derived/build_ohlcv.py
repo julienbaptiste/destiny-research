@@ -208,6 +208,10 @@ def build_ohlcv_partition(
                 writer.write_batch(batch)
             writer.add_key_value_metadata(metadata)
         write_seconds = time.perf_counter() - start
+        # Bind the validation result to the staged file revision, not just its path.
+        staged_before = partition_snapshot(root, temporary)
+        if staged_before is None:
+            raise BuildPreconditionError("Staged OHLCV file disappeared before validation")
 
         # Do not keep the generated table alive during reference aggregation.
         bar_count = aggregate.bars.num_rows
@@ -238,5 +242,7 @@ def build_ohlcv_partition(
             timings[0], aggregation_seconds, write_seconds, validation_seconds,
             time.perf_counter() - started, peak_rss,
         )
+        if partition_snapshot(root, temporary) != staged_before:
+            raise BuildPreconditionError("Staged OHLCV file changed during or after validation")
         publish_staged(root, temporary, destination, overwrite=overwrite)
         return result

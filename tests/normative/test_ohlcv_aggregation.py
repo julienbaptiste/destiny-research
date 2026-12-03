@@ -288,3 +288,81 @@ def test_dictionary_order_and_streaming_one_pass():
                              [TradeBatchSource("ESZ25", DAY, 4, batches())])
     row = result.bars.to_pylist()[0]
     assert (row["open"], row["close"], row["buy_volume"], row["sell_volume"]) == (1, 4, 2, 2)
+
+
+@pytest.mark.parametrize("seed", [17, 91, 20261203])
+@pytest.mark.parametrize("seconds", [1, 60, 90, 86400])
+@pytest.mark.parametrize("contract", ["ESZ25", "HSIG26"])
+def test_seeded_randomized_differential(seed, seconds, contract):
+    """Compare all fields and counters to the independent scalar sort oracle."""
+    import random
+
+    rng = random.Random(seed)
+    populations = []
+    # Repeat timestamps across tapes, including exact bucket/day boundaries.
+    offsets = [-1, 0, 1, S-1, S, S+1, 60*S-1, 60*S,
+               90*S, 86400*S-1, 86400*S]
+    for physical in ("2025-09-30", DAY, "2025-10-02"):
+        rows = []
+        for _ in range(400):
+            event = rng.choice(offsets) if rng.random() < 0.6 else rng.randrange(86400*S)
+            price = rng.choice([-(2**63), -7, -1, 0, 1, 9, 2**63-2, UNDEF_PRICE])
+            size = rng.choice([0, 1, 2, 5, 2**32-1])
+            flags = rng.choice([0, 0, 0, 4, 8, 32, 40, 128, 255])
+            recv = rng.choice([0, D+event-1, D+event, D+event+S, D+event+90*S])
+            rows.append(trade(event, price, size, rng.choice(["BID", "ASK", "NONE"]),
+                              recv=recv, flags=flags, norm=rng.choice([0, 4, 16, 32])))
+        populations.append((physical, rows))
+    expected = oracle(populations, seconds, capture=contract == "ESZ25")
+    all_rows = [row for _, rows in populations for row in rows]
+    target = [row for row in all_rows if D <= row["ts_event"] < D+86400*S]
+    reasons = {
+        "undefined_price": lambda row: row["price"] == 2**63-1,
+        "zero_size": lambda row: row["size"] == 0,
+        "snapshot": lambda row: bool(row["flags"] & 32),
+    }
+    excluded = [row for row in target if any(fn(row) for fn in reasons.values())]
+
+    def count_volume(rows):
+        return CountVolume(len(rows), sum(row["size"] for row in rows))
+
+    expected_reasons = {name: count_volume([row for row in target if fn(row)])
+                        for name, fn in reasons.items()}
+    for batch_size, order in [(7, [2, 0, 1]), (257, [1, 2, 0]), (100000, [0, 1, 2])]:
+        inputs = [source(populations[i][1], populations[i][0], contract=contract,
+                         batch_size=batch_size) for i in order]
+        result = aggregate_ohlcv(contract, DAY, seconds, inputs)
+        assert result.bars.to_pylist() == expected
+        assert result.stats.scanned == count_volume(all_rows)
+        assert result.stats.target == count_volume(target)
+        assert result.stats.excluded == count_volume(excluded)
+        assert dict(result.stats.by_reason) == expected_reasons
+        assert result.stats.eligible == CountVolume(
+            sum(row["n_trades"] for row in expected), sum(row["volume"] for row in expected))
+        assert result.stats.late == CountVolume(
+            sum(row["n_late_trades"] for row in expected), sum(row["late_volume"] for row in expected))
+        assert result.stats.n_unreliable_ts_recv == sum(
+            row["n_unreliable_ts_recv"] for row in expected)
+
+
+def test_full_utc_day_maximum_bucket_cardinality():
+    """Exercise all 86400 states with reverse event order and bounded batches."""
+    def batches():
+        for offset in range(0, 86400, 4096):
+            rows = [trade((86399-i)*S, -3, 2, "BID", idx=i)
+                    for i in range(offset, min(offset+4096, 86400))]
+            yield from table(rows).to_batches()
+
+    result = aggregate_ohlcv("ESZ25", DAY, "1s", [
+        TradeBatchSource("ESZ25", DAY, 86400, batches(), 86400)])
+    assert result.bars.num_rows == 86400
+    assert result.bars["ts_start"].to_pylist() == list(range(D, D+86400*S, S))
+    assert result.bars["ts_end"].to_pylist() == list(range(D+S, D+86401*S, S))
+    for name in ("open", "high", "low", "close", "vwap"):
+        assert result.bars[name].to_pylist() == [-3]*86400
+    assert result.bars["price_size_sum"].to_pylist() == [Decimal(-6)]*86400
+    assert result.bars["volume"].to_pylist() == [2]*86400
+    assert result.bars["n_trades"].to_pylist() == [1]*86400
+    assert result.stats.eligible == CountVolume(86400, 172800)
+    assert result.stats.late == CountVolume()
+    assert result.stats.n_unreliable_ts_recv == 0
