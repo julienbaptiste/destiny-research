@@ -87,3 +87,217 @@ exchange acquisition completeness, transitive MBO freshness, live release
 availability, historical corpus qualification or safety under concurrent
 writers. Real-data canaries and independent tape-to-bar reconciliation are
 separate RD.3.C gates.
+
+## RD.3.C.1 — Read-only real-corpus diagnostics and proposed canaries
+
+Stop all writers. From a clean checkout, run the preflight once and then
+the full observed Trades Only diagnostic:
+
+```bash
+python tests/safety_net/run_candidate_preflight.py && \
+python tests/validation/diagnose_ohlcv_corpus.py > /tmp/rd3c_canaries.json
+```
+The diagnostic hashes and projects all tape timestamps using the production
+temporal index in full mode without publishing it. It reports per-product
+physical-to-UTC date offsets (tape/date associations, not print counts),
+expected UTC target keys, anchor-only and multi-contributor keys. Retain the
+eleven RD.5.C baseline physical tapes (expected print counts checked; current
+hashes reported, not compared to historical audit hashes). Select deterministic
+stress cases per provider: multi-source, multi-UTC-date and largest cross-label
+offset, and supplement sparse HHI/MCH with higher print-count tapes if observed.
+NOT_OBSERVED is not a failed check or proof of absence beyond the observed corpus.
+Selection uses tape workload proxies, then exact projected target print counts
+for each selected dependency. Three frequencies are explicit; no calendar
+Cartesian product or front selection. The manifest is a proposal, not a plan
+ID or authorization to write. A subsequent independent qualifier must verify
+all source identities, temporal coverage and exact bar fields. No file writes
+apart from operator shell redirection; no index publication. Fail on missing
+baselines, unresolved discovery or changed source snapshots. One JSON file is
+sufficient for review; do not commit real-data results. RD.3.C.2/C.3 will add a
+batch campaign with per-key evidence, consolidated summary and explicit
+generation approval; no per-canary command sequence is needed.
+
+## RD.3.C.2 — Independent qualifier and campaign runner
+
+Stop all writers. Keep the approved C.1 JSON unchanged. After the candidate
+preflight passes, run the independent discovery-only campaign:
+
+```bash
+python tests/validation/run_ohlcv_campaign.py --manifest /tmp/rd3c_canaries.json \
+    > /tmp/rd3c_independent_discovery.json
+```
+The default mode never executes generation. It independently walks canonical
+physical tapes, hashes each file, checks Arrow schemas and immediate source
+footer identity, and obtains exact event-day counts and bounds via projected
+DuckDB SQL with integer division. It compares all C.1 product coverage
+metrics, exact selected dependencies and selected tape revisions, then
+validates selected tape physical order, nullability and total volume with
+Arrow batches. This is not a new independent MBO-to-tape qualification or
+exchange completeness check. Only the observed corpus is covered.
+
+The independent bar qualifier projects one canary's dependency set at a time
+into a bounded DuckDB session (one thread, 512MB buffer-manager memory limit,
+private temporary spill directory; not an RSS hard limit). It computes
+population/exclusion counters, OHLC ordered by event/physical file/ordinal,
+volumes, exact signed HUGEINT price-size sum, lateness and unreliable clock
+counts. Python Fraction rounds VWAP half-even exactly. Compare every field
+of every physical Arrow bar, all footer counters, canonical dependency JSON
+and revision digests. Source and destination snapshots must remain stable.
+No production temporal index, generator aggregation or production bar
+validator is used in the independent computation.
+
+RD.3.C.3 is a separate operator gate. Once C.2 is accepted, the generation
+campaign command is:
+
+```bash
+python tests/validation/run_ohlcv_campaign.py --manifest /tmp/rd3c_canaries.json \
+    --generate > /tmp/rd3c_campaign.json
+```
+It requests one interactive campaign ID, binding exact UTC keys, frequencies,
+source revisions and missing-only policy. The current API supports one exact
+date with a contract list, so each date group gets a fresh full plan, checked
+against the approved key set and source revisions. Only BUILD/MISSING and
+SKIP/UP_TO_DATE may proceed. The runner forwards the plan ID only within
+the approved scope. No force or overwrite. Any unresolved plan or generation
+failure stops further generation; already published files remain. Existing
+outputs require exact full freshness; --verify-only never generates. All
+39 independent per-key checks and generation reports are collected in a
+single JSON on stdout; progress and approval prompts use stderr. Production
+audit artifacts retain each generation run. On interruption, inspect audit
+files and replan; no corpus transaction or asynchronous resume. Do not commit
+local evidence. Full corpus scans repeat by date group; optimize only after
+measurement. Do not execute --generate before RD.3.C.3 approval.
+
+## RD.3.C.4 — Full-corpus empirical clock audit
+
+Stop all writers. Keep the approved C.1 manifest unchanged. Run the preflight
+and then the read-only audit:
+
+```bash
+python tests/safety_net/run_candidate_preflight.py && \
+python tests/validation/audit_ohlcv_clocks.py --manifest /tmp/rd3c_canaries.json \
+    > /tmp/rd3c_clock_audit.json
+```
+The audit repeats independent discovery, validates the C.1 corpus totals,
+temporal profiles and selected tape revisions, and records a digest of every
+observed tape revision. It uses projected DuckDB reads, one contract at a
+time, with a single thread, 512MB buffer-manager memory limit (not a hard
+RSS bound) and a private temporary spill directory. No output bars, temporal
+index or source files are modified. Check available temporary storage; exact
+pooled quantiles may spill or use additional process memory.
+
+Report exact count/volume pairs for all, eligible and excluded prints,
+overlapping exclusion reasons, and overlapping clock anomalies on both
+all and eligible populations: zero event, zero receive, receive before event,
+equal clocks, bad receive flag and coarse event flag. For Databento, reliable
+means eligible with nonzero receive, receive >= event and no bad receive flag.
+Event zero is reported independently, not silently added as a new exclusion.
+For HKEX, all eligible clocks are unreliable for capture-lateness purposes;
+the descriptive signed SendTime minus event-time distribution includes only
+eligible nonzero clock pairs. The tape cannot distinguish an actual TradeTime
+from fallback to SendTime, so zero differences cannot establish zero latency.
+No capture-lateness estimates are made for HKEX.
+
+Report pooled per-product and per-provider discrete empirical quantiles
+(min, P50, P90, P99, P99.9, max) in integer nanoseconds; no averaging of
+quantiles across partitions. For 1s, 1m and 1d bars, report total eligible
+bars, bars containing at least one reliable print and, for Databento, exact
+print count, volume and affected-bar count at grace periods 0, 100us, 1ms,
+10ms, 100ms and 1s. A print is still late when ts_recv >= ts_end + grace:
+equality is counted as late, consistent with the V1 closing boundary.
+A bar is affected if at least one reliable eligible print satisfies the
+predicate, counted once per contract/bucket even across physical tapes.
+Unreliable prints cannot establish a release time. Count and volume fractions
+use reliable print populations; affected-bar fractions use both all eligible
+bars and bars with a reliable print. Undefined denominators yield null.
+HKEX cutoff metrics are null, not zero. Contract-level additive counters
+allow outlier identification; distribution quantiles are pooled separately.
+
+A PASS certifies audit execution and internal population consistency, not a
+latency SLO. No fixed grace period is selected or applied to OHLCV output.
+Review tails and impact before defining any downstream causal replay policy.
+Observed receive times exclude unobserved data acquisition, transport to the
+strategy, processing and publication delays. No live release guarantee.
+
+## RD.3.C.5 — Regression and historical plan projection
+
+Stop all writers. Keep the original C.1, C.3 and C.4 JSON reports outside
+the repository. From a clean checkout, launch one command:
+
+```bash
+python tests/validation/qualify_ohlcv_regression.py \
+    --manifest /tmp/rd3c_canaries.json \
+    --campaign /tmp/rd3c_campaign.json \
+    --clocks /tmp/rd3c_clock_audit.json \
+    --execute-skips > /tmp/rd3c_regression.json
+```
+The CLI runs candidate preflight once in a child process. It streams logs
+to stderr and records the exit code and exact summary lines in the JSON.
+A failed preflight prevents any data operation.
+
+The independent discovery must match the C.1 manifest and full C.4 revision
+digest (including mtime; deliberate evidence freeze, not a change to the
+production content-revision policy). Exactly the C.3 canary output files must
+exist with matching SHA-256 and sizes. One global missing/full plan is checked
+against every independently resolved target key and ordered dependency
+manifest. The observed historical corpus should yield 23,760 keys:
+39 SKIP/UP_TO_DATE, 23,721 BUILD/MISSING. The global plan is NEVER executed.
+Unexpected output scope or action fails qualification rather than attempting
+a repair. C.4 population and bar expectations are carried forward for RD.3.D.
+
+Requalify all 39 canary partitions independently and compare every reported
+statistic, output SHA, bytes, generator commit and revision digest with C.3.
+Exercise the public streaming reader and reconcile rows, trade counts and
+volumes; this is a reader regression check, not a second exact bar oracle.
+
+With --execute-skips, one interactive campaign ID authorizes only existing
+canary keys and unchanged source/output identities. Each UTC-date group
+gets a fresh full plan; every action must be SKIP/UP_TO_DATE. No BUILD,
+REBUILD, REPORT, VERIFY or BLOCK may execute. Each run must finish with zero
+publications and exact SKIPPED outcomes. Rehash and compare output stat
+identity before/after each run. The normal executor may publish an updated
+temporal index and write run audits: these are authorized by the explicit
+confirmation, and are not OHLCV changes. Without --execute-skips, the audit
+is read-only and tests planning idempotence only, not the actual no-op
+executor. A successful read-only run does not close the executed C.5 gate.
+
+Record global planning time, independent qualification time, public read
+time, per-group no-op planning/execution times, exact test summaries and
+parent-process RSS (preflight runs separately). The accepted synthetic/real
+canary memory target is less than 2 GiB. Cache state is uncontrolled; these
+are observed wall times, not storage benchmarks. A global plan is an
+estimate of the exact approved historical scope at this instant, not an
+authorization for RD.3.D or a measurement of full historical execution.
+See [C.4 empirical clock findings](ohlcv_clock_findings.md) for the frozen
+baseline and future research notebook scope.
+
+## RD.3.C.6 — Real-data qualification close-out (2026-12-03)
+
+The operator accepted C.1–C.5 and the final preflight at tested commit
+`6dfd473ce88ccc596f8a335cdd16ea5f7e27931c` (clean checkout). C.3 generated
+the approved canaries; C.5 requalified all of them, checked their physical
+hashes and reader totals, and executed only SKIP/UP_TO_DATE plans. The
+global historical missing/full plan was reconciled against independent
+discovery but deliberately not executed. No production module changes in
+this qualification PR. C.6 is a documentation-only close-out; the tested
+commit remains the evidence anchor, rather than a claim of tests rerun on
+the documentation commit.
+
+Retain the original five JSON files (canaries, independent_discovery,
+campaign, clock_audit and regression) in a durable private audit location
+outside Git, not only in /tmp. The private Internal close-out records the
+exact evidence hashes, metrics and acceptance scope. Do not commit raw
+market data or operator-specific reports. The clock analysis and future
+notebook scope are preserved in [empirical clock findings](ohlcv_clock_findings.md).
+
+RD.3.D requires a freshly approved global missing/full plan with the frozen
+source revision digest, exact historical keys and approved canary hashes.
+Reconcile all materialized keys, physical schema, lineage and population/
+volume/bar counters per product and interval, including pre-existing SKIPs
+(the generation summary counts newly published data only). Full post-run
+freshness and independent canary requalification are mandatory; retain
+per-run audit records. Report build, orchestration, validation, storage and
+peak memory separately. No historical generation is authorized by C.6.
+Stop on unresolved dependencies or changed evidence and explicitly replan.
+No causal release policy, completeness beyond observed tapes, concurrent
+writer guarantee or new empirical strategy claim is established by this gate.
