@@ -270,3 +270,34 @@ estimate of the exact approved historical scope at this instant, not an
 authorization for RD.3.D or a measurement of full historical execution.
 See [C.4 empirical clock findings](ohlcv_clock_findings.md) for the frozen
 baseline and future research notebook scope.
+
+## RD.3.C.6 — Real-data qualification close-out (2026-12-03)
+
+The operator accepted C.1–C.5 and the final preflight at tested commit
+`6dfd473ce88ccc596f8a335cdd16ea5f7e27931c` (clean checkout). C.3 generated
+the approved canaries; C.5 requalified all of them, checked their physical
+hashes and reader totals, and executed only SKIP/UP_TO_DATE plans. The
+global historical missing/full plan was reconciled against independent
+discovery but deliberately not executed. No production module changes in
+this qualification PR. C.6 is a documentation-only close-out; the tested
+commit remains the evidence anchor, rather than a claim of tests rerun on
+the documentation commit.
+
+Retain the original five JSON files (canaries, independent_discovery,
+campaign, clock_audit and regression) in a durable private audit location
+outside Git, not only in /tmp. The private Internal close-out records the
+exact evidence hashes, metrics and acceptance scope. Do not commit raw
+market data or operator-specific reports. The clock analysis and future
+notebook scope are preserved in [empirical clock findings](ohlcv_clock_findings.md).
+
+RD.3.D requires a freshly approved global missing/full plan with the frozen
+source revision digest, exact historical keys and approved canary hashes.
+Reconcile all materialized keys, physical schema, lineage and population/
+volume/bar counters per product and interval, including pre-existing SKIPs
+(the generation summary counts newly published data only). Full post-run
+freshness and independent canary requalification are mandatory; retain
+per-run audit records. Report build, orchestration, validation, storage and
+peak memory separately. No historical generation is authorized by C.6.
+Stop on unresolved dependencies or changed evidence and explicitly replan.
+No causal release policy, completeness beyond observed tapes, concurrent
+writer guarantee or new empirical strategy claim is established by this gate.
