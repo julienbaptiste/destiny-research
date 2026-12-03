@@ -43,7 +43,7 @@ def tape(root, day, events, *, bad_volume=False, price=10):
         "destiny.source.path":partition_path("mbo",CONTRACT,day,root).relative_to(root).as_posix(),
         "destiny.source.sha256":"a"*64, "destiny.source.size_bytes":"1",
         "destiny.source.mtime_ns":"0", "destiny.source.row_count":str(len(rows)),
-        "destiny.generator.version":"1.0.0", "destiny.generator.git_commit":"b"*40",
+        "destiny.generator.version": "1.0.0", "destiny.generator.git_commit": "b"*40,
         "destiny.generated_at_utc":datetime.now(timezone.utc).isoformat(),
         "destiny.trade_count":str(len(rows)), "destiny.trade_volume":str(len(rows)+int(bad_volume)),
     }
