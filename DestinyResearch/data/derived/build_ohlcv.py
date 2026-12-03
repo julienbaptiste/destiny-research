@@ -55,6 +55,7 @@ class OHLCVBuildResult:
     destination_path: Path
     dependencies: tuple[TapeDependency, ...]
     dependencies_sha256: str
+    revisions_sha256: str
     stats: AggregationStatistics
     bar_count: int
     input_size_bytes: int
@@ -238,7 +239,7 @@ def build_ohlcv_partition(
             raise BuildPreconditionError("Destination changed during OHLCV build")
         result = OHLCVBuildResult(
             contract, day, frequency.ns, destination, manifest.dependencies, manifest.sha256,
-            stats, bar_count, sum(d.size_bytes for d in manifest.dependencies), output_size,
+            manifest.revisions_sha256, stats, bar_count, sum(d.size_bytes for d in manifest.dependencies), output_size,
             timings[0], aggregation_seconds, write_seconds, validation_seconds,
             time.perf_counter() - started, peak_rss,
         )

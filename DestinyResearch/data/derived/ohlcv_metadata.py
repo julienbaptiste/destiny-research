@@ -25,7 +25,7 @@ from .ohlcv_aggregation import AggregationStatistics, CountVolume, EXCLUSION_REA
 from .schemas import OHLCV_CONTRACT_VERSION, OHLCV_SCHEMA, OHLCV_SCHEMA_VERSION, TRADES_SCHEMA
 
 
-OHLCV_GENERATOR_VERSION: Final[str] = "1.0.0"
+OHLCV_GENERATOR_VERSION: Final[str] = "1.0.1"
 COMPATIBLE_OHLCV_VERSIONS = frozenset({
     (OHLCV_SCHEMA_VERSION, OHLCV_CONTRACT_VERSION, OHLCV_GENERATOR_VERSION),
 })
@@ -39,6 +39,7 @@ _BASE_KEYS = frozenset("destiny." + key for key in (
     "generator.git_commit", "generated_at_utc", "interval_ns", "utc_date",
     "provider", "venue", "product", "contract", "source.dataset",
     "source.count", "source.dependencies", "source.dependencies_sha256",
+    "source.revisions_sha256",
     "bar_count", "n_unreliable_ts_recv",
 ))
 _COUNTER_KEYS = frozenset(
@@ -98,7 +99,7 @@ class TapeDependency:
     """Portable identity of a physical Trades Only revision.
 
     Paths and mtime refer to the tape, not to its upstream MBO source.
-    The digest covers this exact serialized record (including mtime).
+    The manifest digest covers the complete record; revision identity excludes mtime.
     """
 
     provider: str
@@ -187,6 +188,7 @@ class DependencyManifest:
     dependencies: tuple[TapeDependency, ...]
     canonical_json: str
     sha256: str
+    revisions_sha256: str
 
 
 def dependency_manifest(
@@ -207,7 +209,14 @@ def dependency_manifest(
     serialized = json.dumps([asdict(item) for item in ordered], sort_keys=True,
                             separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-    return DependencyManifest(ordered, serialized, digest)
+    # Preserve the complete manifest integrity hash while giving freshness a
+    # separate content identity unaffected by filesystem-only timestamp changes.
+    revisions = [{k: v for k, v in asdict(item).items() if k != "mtime_ns"}
+                 for item in ordered]
+    revision_json = json.dumps(revisions, sort_keys=True, separators=(",", ":"),
+                               ensure_ascii=False, allow_nan=False)
+    return DependencyManifest(ordered, serialized, digest,
+                              hashlib.sha256(revision_json.encode("utf-8")).hexdigest())
 
 
 def _validate_pair(value: CountVolume, name: str) -> None:
@@ -314,6 +323,7 @@ def ohlcv_footer_metadata(
         "destiny.source.count": str(stats.source_count),
         "destiny.source.dependencies": manifest.canonical_json,
         "destiny.source.dependencies_sha256": manifest.sha256,
+        "destiny.source.revisions_sha256": manifest.revisions_sha256,
         "destiny.bar_count": str(bar_count),
         "destiny.n_unreliable_ts_recv": str(stats.n_unreliable_ts_recv),
     }
@@ -373,6 +383,8 @@ def parse_ohlcv_metadata(
         raise ValueError("Dependency JSON is not canonical")
     if _sha256(m["destiny.source.dependencies_sha256"]) != manifest.sha256:
         raise ValueError("Dependency SHA-256 mismatch")
+    if _sha256(m["destiny.source.revisions_sha256"]) != manifest.revisions_sha256:
+        raise ValueError("Dependency revision SHA-256 mismatch")
 
     def number(name: str) -> int:
         return _decimal(m["destiny." + name], name)
