@@ -206,6 +206,36 @@ def execute_mbpn_plan(plan: MBPNPlan, *, confirm_plan_id: str,
         summary["source_rows"] / elapsed if elapsed > 0 and summary["metrics_complete"] else None)
     summary["bytes_per_snapshot"] = (
         summary["output_size_bytes"] / summary["snapshots"] if summary["snapshots"] else None)
+    summary["snapshots_per_second"] = (
+        summary["snapshots"] / elapsed if elapsed > 0 and summary["metrics_complete"] else None)
+    # Per-depth metrics sum successful replay work only. RSS is a process
+    # high-water mark, not an isolated partition allocation measurement.
+    summary["by_depth"] = {}
+    for depth in plan.depths:
+        group = [r for r in records if r["depth"] == depth]
+        good = [r for r in measured if r["depth"] == depth]
+        outcomes = Counter(r["outcome"] for r in group)
+        item = {k.lower(): outcomes[k] for k in (
+            "PUBLISHED", "SKIPPED", "REPORTED", "FAILED", "UNKNOWN", "NOT_RUN")}
+        item["planned"] = len(group)
+        item["published_with_metrics"] = len(good)
+        item["metrics_complete"] = len(good) == outcomes["PUBLISHED"]
+        for k in ("source_rows", "snapshots", "source_size_bytes", "output_size_bytes",
+                  "build_elapsed_seconds"):
+            item[k] = sum(r[k] for r in good)
+        quality = Counter()
+        for row in good:
+            quality.update(json.loads(row["quality_counters_json"]))
+        item["quality_counters"] = dict(quality)
+        item["peak_rss_bytes"] = max((r["peak_rss_bytes"] for r in good
+                                      if r["peak_rss_bytes"] is not None), default=None)
+        seconds = item["build_elapsed_seconds"]
+        for count, rate in (("source_rows", "source_events_per_build_second"),
+                            ("snapshots", "snapshots_per_build_second")):
+            item[rate] = item[count] / seconds if seconds > 0 and item["metrics_complete"] else None
+        item["bytes_per_snapshot"] = (item["output_size_bytes"] / item["snapshots"]
+                                      if item["snapshots"] and item["metrics_complete"] else None)
+        summary["by_depth"][str(depth)] = item
     # Source counts repeat when the same MBO is replayed for multiple depths.
     summary["source_counts_basis"] = "per_published_depth_replay"
     try:
