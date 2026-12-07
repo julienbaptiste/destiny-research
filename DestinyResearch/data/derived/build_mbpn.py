@@ -28,7 +28,8 @@ from DestinyResearch.data.common.lineage import (
 )
 from DestinyResearch.data.paths import parse_date, partition_path
 from DestinyResearch.data.derived.mbpn_core import (
-    VERSION, ReplayStats, check_depth, iter_mbpn_batches, mbpn_schema,
+    SCHEMA_VERSION, CONTRACT_VERSION, GENERATOR_VERSION,
+    ReplayStats, check_depth, iter_mbpn_batches, mbpn_schema,
 )
 from ingestion.schema import Action, Flags, NormFlags, Side, FIXED_PRICE_SCALE
 
@@ -54,15 +55,15 @@ def _destination(root, source, contract, day, depth):
 
 
 def _identity():
-    return resolve_git_identity(REPO_ROOT, version=VERSION)
+    return resolve_git_identity(REPO_ROOT, version=GENERATOR_VERSION)
 
 
 def _metadata(fingerprint, generator, depth, stats):
     return {
         "destiny.dataset": "mbpn",
         "destiny.depth": str(depth),
-        "destiny.schema_version": VERSION,
-        "destiny.contract_version": VERSION,
+        "destiny.schema_version": SCHEMA_VERSION,
+        "destiny.contract_version": CONTRACT_VERSION,
         "destiny.generator.version": generator.version,
         "destiny.generator.git_commit": generator.git_commit,
         "destiny.generated_at_utc": datetime.now(timezone.utc).isoformat(),
