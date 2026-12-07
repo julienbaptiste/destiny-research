@@ -21,7 +21,7 @@ from DestinyResearch.data.catalog import products
 from DestinyResearch.data.derived.schemas import OHLCV_SCHEMA, TRADES_SCHEMA
 from DestinyResearch.data.derived.intervals import parse_interval
 from DestinyResearch.data.paths import (
-    DATASETS, parse_date, partition_path, product_config, product_from_contract,
+    DATASETS, check_mbpn_depth, parse_date, partition_path, product_config, product_from_contract,
 )
 from ingestion.schema import NORMALIZED_MBO_SCHEMA, REJECTED_EVENTS_SCHEMA
 
@@ -43,6 +43,7 @@ _PARTITION_SCHEMA = pa.schema([
     ("dataset", pa.string()), ("file_kind", pa.string()), ("path", pa.string()),
     ("provider", pa.string()), ("venue", pa.string()), ("product", pa.string()),
     ("contract", pa.string()), ("partition_date", pa.string()), ("interval", pa.string()),
+    ("depth", pa.uint8()),
     ("bytes", pa.int64()), ("n_rows", pa.int64()), ("n_row_groups", pa.int64()),
     ("status", pa.string()), ("error", pa.string()),
 ])
@@ -72,7 +73,7 @@ _LEGACY_SCHEMA = pa.schema([
 ])
 _COVERAGE_FIELDS = [
     ("dataset", pa.string()), ("provider", pa.string()), ("venue", pa.string()),
-    ("product", pa.string()), ("interval", pa.string()),
+    ("product", pa.string()), ("interval", pa.string()), ("depth", pa.uint8()),
 ]
 _COVERAGE_METRICS = [
     ("contracts", pa.int64()), ("physical_dates", pa.int64()),
@@ -153,7 +154,13 @@ def _files(root: Path, base: Path, issues: list[dict]):
 def _identity(root: Path, layer: str, dataset: str, path: Path,
               *, rejected: bool = False) -> dict:
     """Reuse the canonical path builder, including its registry and date rules."""
-    suffix = "rejected" if rejected else dataset
+    depth = None
+    if dataset == "mbpn":
+        part = path.relative_to(root / "reconstructed").parts[0]
+        if not re.fullmatch(r"depth=(1|5|10)", part):
+            raise ValueError("Noncanonical MBP-N depth directory")
+        depth = check_mbpn_depth(int(part.removeprefix("depth=")))
+    suffix = "rejected" if rejected else f"mbp{depth}" if depth is not None else dataset
     match = re.fullmatch(r"(.+)_([0-9]{8})_" + re.escape(suffix) + r"\.parquet", path.name)
     if not match:
         raise ValueError("Noncanonical partition filename")
@@ -169,7 +176,7 @@ def _identity(root: Path, layer: str, dataset: str, path: Path,
         interval = parts[0].removeprefix("interval=")
         if parse_interval(interval).name != interval:
             raise ValueError("Noncanonical OHLCV interval directory")
-    expected = partition_path(dataset, contract, day, root, interval=interval)
+    expected = partition_path(dataset, contract, day, root, interval=interval, depth=depth)
     # Map a legacy directory or rejected sidecar to its canonical identity.
     if rejected:
         expected = expected.with_name(expected.name.removesuffix("_mbo.parquet")
@@ -178,10 +185,10 @@ def _identity(root: Path, layer: str, dataset: str, path: Path,
     if path != expected:
         raise ValueError("Partition directory, instrument registry or date mismatch")
     return dict(provider=cfg["provider"], venue=cfg["exchange"], product=product,
-                contract=contract, partition_date=day.isoformat(), interval=interval)
+                contract=contract, partition_date=day.isoformat(), interval=interval, depth=depth)
 
 
-def _expected_schema(dataset: str, rejected: bool) -> pa.Schema:
+def _expected_schema(dataset: str, rejected: bool, depth: int | None = None) -> pa.Schema:
     if rejected:
         return REJECTED_EVENTS_SCHEMA
     if dataset == "mbo":
@@ -190,6 +197,9 @@ def _expected_schema(dataset: str, rejected: bool) -> pa.Schema:
         return TRADES_SCHEMA
     if dataset == "ohlcv":
         return OHLCV_SCHEMA
+    if dataset == "mbpn":
+        from DestinyResearch.data.derived.mbpn_core import mbpn_schema
+        return mbpn_schema(depth)
     # Import only when inspecting MBP-1; do not invoke reconstruction.
     from reconstruction.build_mbp1 import MBP1_SCHEMA
     return MBP1_SCHEMA
@@ -210,7 +220,7 @@ def _inspect(root: Path, layer: str, dataset: str, path: Path, size: int,
         meta = pq.read_metadata(path)
         row.update(n_rows=meta.num_rows, n_row_groups=meta.num_row_groups)
         if not legacy and not meta.schema.to_arrow_schema().equals(
-            _expected_schema(dataset, rejected), check_metadata=False
+            _expected_schema(dataset, rejected, row.get("depth")), check_metadata=False
         ):
             row.update(status="invalid_schema", error="Canonical Arrow schema mismatch")
         else:
@@ -219,6 +229,11 @@ def _inspect(root: Path, layer: str, dataset: str, path: Path, size: int,
                 from DestinyResearch.data.derived.ohlcv_metadata import read_ohlcv_footer
                 read_ohlcv_footer(meta, contract=row["contract"], utc_date=row["partition_date"],
                                   interval=row["interval"])
+            if dataset == "mbpn":
+                from DestinyResearch.data.derived.mbpn_freshness import read_mbpn_footer
+                source = partition_path("mbo", row["contract"], row["partition_date"], root)
+                read_mbpn_footer(meta, source_relative=source.relative_to(root).as_posix(),
+                                 depth=row["depth"])
             row["status"] = "empty" if meta.num_rows == 0 else "ok"
     except (OSError, pa.ArrowException, ValueError) as exc:
         row.update(status="footer_error", error=str(exc))
@@ -301,8 +316,11 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
                 active_layer = "derived/trades"
             elif layer == "derived" and path.is_relative_to(root / "derived" / "ohlcv"):
                 active_layer = "derived/ohlcv"
-            if active_layer in _ACTIVE:
-                row = _inspect(root, active_layer, _ACTIVE[active_layer], path, size)
+            dataset = _ACTIVE.get(active_layer)
+            if layer == "reconstructed" and path.relative_to(base).parts[0].startswith("depth="):
+                dataset = "mbpn"
+            if dataset is not None:
+                row = _inspect(root, active_layer, dataset, path, size)
                 partitions.append(row)
                 if row["status"] not in _GOOD:
                     _issue(issues, root, path, row["status"], row["error"], "error")
@@ -330,35 +348,40 @@ def inventory(*, data_root: str | Path | None = None) -> DataInventory:
     by_dataset = {d: {} for d in _ACTIVE.values() if d != "ohlcv"}
     by_product, by_contract = defaultdict(list), defaultdict(list)
     observed_intervals = set()
+    observed_depths = set()
     for row in partitions:
         if row["file_kind"] != "canonical" or "contract" not in row:
             continue
         dataset = row["dataset"]
         interval = row.get("interval")
+        depth = row.get("depth")
         if dataset == "ohlcv":
             observed_intervals.add(interval)
+        elif dataset == "mbpn":
+            observed_depths.add(depth)
         else:
             by_dataset[dataset][_key(row)] = row
-        by_product[(dataset, interval, row["product"])].append(row)
-        by_contract[(dataset, interval, row["product"], row["contract"])].append(row)
+        by_product[(dataset, interval, depth, row["product"])].append(row)
+        by_contract[(dataset, interval, depth, row["product"], row["contract"])].append(row)
 
-    if not any(by_dataset.values()) and not observed_intervals:
+    if not any(by_dataset.values()) and not observed_intervals and not observed_depths:
         _issue(issues, root, root, "no_canonical_partitions",
                "No canonical physical keys observed; verify the data root and mount")
 
     coverage, contract_coverage = [], []
-    groups = [(dataset, None) for dataset in by_dataset]
-    groups.extend(("ohlcv", interval) for interval in
+    groups = [(dataset, None, None) for dataset in by_dataset]
+    groups.extend(("ohlcv", interval, None) for interval in
                   sorted(observed_intervals, key=lambda value: parse_interval(value).ns))
-    for dataset, interval in groups:
+    groups.extend(("mbpn", None, depth) for depth in sorted(observed_depths))
+    for dataset, interval, depth in groups:
         for product in products():
             cfg = product_config(product)
-            coverage.append(dict(dataset=dataset, interval=interval, provider=cfg["provider"],
+            coverage.append(dict(dataset=dataset, interval=interval, depth=depth, provider=cfg["provider"],
                                  venue=cfg["exchange"], product=product,
-                                 **_metrics(by_product[(dataset, interval, product)])))
-    for (dataset, interval, product, contract), rows in sorted(by_contract.items()):
+                                 **_metrics(by_product[(dataset, interval, depth, product)])))
+    for (dataset, interval, depth, product, contract), rows in sorted(by_contract.items()):
         cfg = product_config(product)
-        contract_coverage.append(dict(dataset=dataset, interval=interval, provider=cfg["provider"],
+        contract_coverage.append(dict(dataset=dataset, interval=interval, depth=depth, provider=cfg["provider"],
                                       venue=cfg["exchange"], product=product,
                                       contract=contract, **_metrics(rows)))
 
