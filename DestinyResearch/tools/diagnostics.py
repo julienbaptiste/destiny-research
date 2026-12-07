@@ -14,12 +14,12 @@ if TYPE_CHECKING:
 
 
 def schema(dataset: Dataset, contract: str | None = None, date: DateLike | None = None,
-           *, data_root: RootLike = None, interval: IntervalLike | None = None) -> pa.Schema:
+           *, data_root: RootLike = None, interval: IntervalLike | None = None, depth: int | None = None) -> pa.Schema:
     """Read an actual Parquet footer without loading event rows.
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1", "trades", "ohlcv"}
+    dataset : {"mbo", "mbp1", "trades", "ohlcv", "mbpn"}
         Data product.
     contract : str, optional
         Limit the sample to an explicit contract.
@@ -41,22 +41,22 @@ def schema(dataset: Dataset, contract: str | None = None, date: DateLike | None 
     >>> schema("mbo")
     >>> schema("mbp1", "ESZ25", "2025-10-01")
     """
-    _layout_spec(dataset, interval)
+    _layout_spec(dataset, interval, depth)
     if date is not None:
         if contract is None:
             raise ValueError("date requires contract")
-        return pq.read_schema(partition_path(dataset, contract, date, data_root, interval=interval))
+        return pq.read_schema(partition_path(dataset, contract, date, data_root, interval=interval, depth=depth))
     symbols = (contract,) if contract is not None else (
-        c for p in products() for c in contracts(p, dataset=dataset, data_root=data_root, interval=interval))
+        c for p in products() for c in contracts(p, dataset=dataset, data_root=data_root, interval=interval, depth=depth))
     for symbol in symbols:
-        paths = partition_files(dataset, symbol, data_root, interval=interval)
+        paths = partition_files(dataset, symbol, data_root, interval=interval, depth=depth)
         if paths:
             return pq.read_schema(paths[0][1])
     raise FileNotFoundError(f"No local files for {dataset}")
 
 
 def partition_lineage(dataset: Dataset, contract: str, date: DateLike,
-                      *, data_root: RootLike = None, interval: IntervalLike | None = None) -> dict[str, str]:
+                      *, data_root: RootLike = None, interval: IntervalLike | None = None, depth: int | None = None) -> dict[str, str]:
     """Read Destiny-namespaced footer metadata for one physical partition.
 
     OHLCV requires interval and uses a UTC date.
@@ -65,7 +65,7 @@ def partition_lineage(dataset: Dataset, contract: str, date: DateLike,
     ARROW:schema entry. An older file without Destiny metadata returns {}.
     Missing or unreadable files and malformed UTF-8 raise explicitly.
     """
-    path = partition_path(dataset, contract, date, data_root, interval=interval)
+    path = partition_path(dataset, contract, date, data_root, interval=interval, depth=depth)
     metadata = pq.read_metadata(path).metadata or {}
     return {key.decode("utf-8"): value.decode("utf-8")
             for key, value in metadata.items() if key.startswith(b"destiny.")}
@@ -95,13 +95,23 @@ def show_info(product: str, *, data_root: RootLike = None) -> None:
 def overview(*, data_root: RootLike = None) -> None:
     """Print local partition coverage for each implemented dataset/product."""
     for dataset in datasets():
+        if dataset == "mbpn":
+            from DestinyResearch.data.paths import MBPN_DEPTHS
+            for depth in MBPN_DEPTHS:
+                print(f"\\nmbpn (depth={depth})")
+                for product in products():
+                    available = dates(product, dataset=dataset, data_root=data_root, depth=depth)
+                    span = f"{available[0]} — {available[-1]}" if available else "not materialized"
+                    print(f"  {product:6s} {len(available):4d} dates  {span}")
+            continue
+        depth = None
         intervals = _materialized_intervals(data_root) if dataset == "ohlcv" else (None,)
         if not intervals:
             print("\nohlcv — no materialized intervals")
         for interval in intervals:
             print(f"\n{dataset}" if interval is None else f"\n{dataset} ({interval}, UTC)")
             for product in products():
-                available = dates(product, dataset=dataset, data_root=data_root, interval=interval)
+                available = dates(product, dataset=dataset, data_root=data_root, interval=interval, depth=depth)
                 span = f"{available[0]} — {available[-1]}" if available else "no data"
                 print(f"  {product:6s} {len(available):4d} dates  {span}")
 
@@ -122,6 +132,10 @@ def help() -> None:
   execute_ohlcv_plan(plan, confirm_plan_id=plan.plan_id)
   read("ohlcv", "ESZ25", date="2025-10-01", interval="1m")
   partition_lineage("ohlcv", "ESZ25", "2025-10-01", interval="1m")
+  plan_mbpn(contracts=["ESZ25"], date="2025-10-01", depths=[5, 10])
+  execute_mbpn_plan(plan, confirm_plan_id=plan.plan_id)
+  read("mbpn", "ESZ25", date="2025-10-01", depth=5)
+  partition_lineage("mbpn", "ESZ25", "2025-10-01", depth=5)
   read("trades", "ESZ25", date="2025-10-01")
   read("mbo", "ESZ25", date="2025-10-01")
   scan("mbo", "ESZ25", start="2025-10-01", end="2025-10-03")
