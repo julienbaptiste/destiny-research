@@ -26,7 +26,7 @@ from DestinyResearch.data.common.lineage import (
     assert_source_path_unchanged, assert_source_unchanged,
     fingerprint_source, resolve_git_identity,
 )
-from DestinyResearch.data.paths import parse_date, partition_path
+from DestinyResearch.data.paths import mbpn_partition_path, parse_date, partition_path
 from DestinyResearch.data.derived.mbpn_core import (
     SCHEMA_VERSION, CONTRACT_VERSION, GENERATOR_VERSION,
     ReplayStats, check_depth, iter_mbpn_batches, mbpn_schema,
@@ -45,13 +45,6 @@ class MBPNBuildResult:
     output_size_bytes: int
     quality_counters: dict[str, int]
     elapsed_seconds: float
-
-
-def _destination(root, source, contract, day, depth):
-    # Private until the public registry is extended in RD.2.B.
-    relative = source.relative_to(root / "normalized")
-    return (root / "reconstructed" / f"depth={depth}" / relative.parent /
-            f"{contract}_{day:%Y%m%d}_mbp{depth}.parquet")
 
 
 def _identity():
@@ -165,7 +158,7 @@ def validate_staged_mbpn(source, path, *, depth, metadata, stats, batch_size):
     expected_counts = Counter()
     seen = 0
     expected = _expected_prefix(source, expected_counts, batch_size)
-    with close_preserving_error(pq.ParquetFile(path)) as output:
+    with close_preserving_error(pq.ParquetFile(path, page_checksum_verification=True)) as output:
         _require(output.schema_arrow.equals(schema, check_metadata=False), "schema mismatch")
         footer = output.metadata.metadata or {}
         _require(all(footer.get(k.encode()) == v.encode() for k, v in metadata.items()),
@@ -202,7 +195,7 @@ def build_mbpn_partition(contract, date, depth, *, data_root=None, overwrite=Fal
     day = parse_date(date)
     root = Path(DATA_ROOT if data_root is None else data_root).resolve(strict=True)
     source_path = partition_path("mbo", contract, day, root)
-    destination = _destination(root, source_path, contract, day, depth)
+    destination = mbpn_partition_path(contract, day, depth, root)
     check_partition_path(root, source_path, allow_missing=False)
     check_destination(root, destination, overwrite=overwrite)
     generator = _identity()
@@ -210,7 +203,7 @@ def build_mbpn_partition(contract, date, depth, *, data_root=None, overwrite=Fal
     with ExitStack() as staging:
         with source_path.open("rb") as handle:
             fingerprint = fingerprint_source(source_path, handle, data_root=root)
-            with close_preserving_error(pq.ParquetFile(handle)) as source:
+            with close_preserving_error(pq.ParquetFile(handle, page_checksum_verification=True)) as source:
                 temporary = staging.enter_context(staged_file(root, destination, overwrite=overwrite))
                 with close_preserving_error(pq.ParquetWriter(
                         temporary, mbpn_schema(depth), compression="zstd",

@@ -14,14 +14,16 @@ from typing import Iterator
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from DestinyResearch.data.paths import product_config, product_from_contract
+from DestinyResearch.data.paths import (
+    MBPN_DEPTHS, check_mbpn_depth, product_config, product_from_contract,
+)
 from ingestion.schema import (
     Action, Flags, NormFlags, Side, NORMALIZED_MBO_SCHEMA,
     FIXED_PRICE_SCALE, UNDEF_PRICE,
 )
 from reconstruction.build_mbp1 import MBP1_SCHEMA, Market, _apply_book
 
-DEPTHS = (1, 5, 10)
+DEPTHS = MBPN_DEPTHS
 SCHEMA_VERSION = "1.0.0"
 CONTRACT_VERSION = "1.0.0"
 GENERATOR_VERSION = "1.0.0"
@@ -41,9 +43,7 @@ class MBPNInputError(ValueError):
 
 
 def check_depth(depth: int) -> int:
-    if type(depth) is not int or depth not in DEPTHS:
-        raise ValueError(f"Supported MBP-N depths: {DEPTHS}")
-    return depth
+    return check_mbpn_depth(depth)
 
 
 def mbpn_schema(depth: int) -> pa.Schema:

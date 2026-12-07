@@ -17,6 +17,14 @@ from ingestion.market_config import MARKET_CONFIG
 from .derived.intervals import IntervalLike, parse_interval
 
 Dataset = Literal["mbo", "mbp1", "trades", "ohlcv"]
+MBPN_DEPTHS = (1, 5, 10)
+
+
+def check_mbpn_depth(depth: int) -> int:
+    """Reject implicit depth, bools and unqualified depth values."""
+    if type(depth) is not int or depth not in MBPN_DEPTHS:
+        raise ValueError(f"Supported MBP-N depths: {MBPN_DEPTHS}")
+    return depth
 DateLike = str | date
 RootLike = str | Path | None
 
@@ -139,3 +147,20 @@ def partition_files(dataset: str, contract: str, data_root: RootLike = None, *,
                 raise ValueError(f"Partition path/date mismatch: {path}")
             result.append((day, path))
     return sorted(result)
+
+
+def _mbpn_spec(depth: int) -> DatasetSpec:
+    """One explicit depth; never resolve through the legacy MBP-1 layout."""
+    n = check_mbpn_depth(depth)
+    return DatasetSpec(f"reconstructed/depth={n}", f"mbp{n}",
+                       f"Versioned MBP-{n} snapshots")
+
+
+def mbpn_product_dir(product: str, depth: int, data_root: RootLike = None) -> Path:
+    return _product_dir_for_spec(_mbpn_spec(depth), product, data_root)
+
+
+def mbpn_partition_path(contract: str, day: DateLike, depth: int,
+                        data_root: RootLike = None) -> Path:
+    """Resolve the depth-specific physical key; provider file date, not UTC bars."""
+    return _partition_path_for_spec(_mbpn_spec(depth), contract, parse_date(day), data_root)
