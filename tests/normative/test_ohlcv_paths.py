@@ -75,7 +75,7 @@ def test_missing_or_misplaced_interval_fails(tmp_path):
 
 
 def test_legacy_paths_and_public_registry(tmp_path):
-    assert set(dr.datasets()) == {"mbo", "mbp1", "trades", "ohlcv"}
+    assert set(dr.datasets()) == {"mbo", "mbp1", "trades", "ohlcv", "mbpn"}
     with pytest.raises(ValueError, match="explicit interval"):
         dr.read("ohlcv", "ESZ25", date="20251001", data_root=tmp_path)
     suffix = Path("provider=databento/venue=CME/product=ES/contract=ESZ25/year=2025/month=10")

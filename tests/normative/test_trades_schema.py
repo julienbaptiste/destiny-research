@@ -74,7 +74,7 @@ def test_invalid_partition_identity(tmp_path, contract, day, error):
 
 
 def test_public_registry_uses_same_reserved_layout(tmp_path):
-    assert set(dr.datasets()) == {"mbo", "mbp1", "trades", "ohlcv"}
+    assert set(dr.datasets()) == {"mbo", "mbp1", "trades", "ohlcv", "mbpn"}
     assert partition_path("trades", "NIYU25", "20250616", tmp_path) == (
         trades_partition_path("NIYU25", "20250616", tmp_path)
     )
