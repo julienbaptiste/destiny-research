@@ -22,7 +22,9 @@ from ingestion.schema import (
 from reconstruction.build_mbp1 import MBP1_SCHEMA, Market, _apply_book
 
 DEPTHS = (1, 5, 10)
-VERSION = "1.0.0"
+SCHEMA_VERSION = "1.0.0"
+CONTRACT_VERSION = "1.0.0"
+GENERATOR_VERSION = "1.0.0"
 MAX_U32 = (1 << 32) - 1
 SCALE = float(FIXED_PRICE_SCALE)
 LAST, TOB, SNAPSHOT, MBP = map(int, (
