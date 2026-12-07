@@ -1,4 +1,4 @@
-"""Data Management V2 notebook operator gate, on temporary roots only."""
+"""Data Management V4 notebook operator gate, on temporary roots only."""
 from pathlib import Path
 import builtins
 import importlib
@@ -82,6 +82,8 @@ def test_run_all_twice_never_prompts_or_executes(local_notebook, monkeypatch):
     monkeypatch.setattr(dr, "execute_trades_plan", forbidden)
     monkeypatch.setattr(dr, "execute_ohlcv_plan", forbidden)
     monkeypatch.setattr(dr, "plan_ohlcv", forbidden)
+    monkeypatch.setattr(dr, "execute_mbpn_plan", forbidden)
+    monkeypatch.setattr(dr, "plan_mbpn", forbidden)
     monkeypatch.setattr(pq.ParquetFile, "iter_batches", forbidden)
     _run_all(notebook, ns)
     first_id = ns["plan"].plan_id
@@ -92,6 +94,9 @@ def test_run_all_twice_never_prompts_or_executes(local_notebook, monkeypatch):
     assert callable(ns["run_approved_plan"])
     assert ns["ohlcv_plan"] is None and ns["ohlcv_report"] is None
     assert callable(ns["run_approved_ohlcv_plan"])
+    assert ns["mbpn_plan"] is None and ns["mbpn_report"] is None
+    assert callable(ns["run_approved_mbpn_plan"])
+    assert not (root / "reconstructed").exists()
     assert _snapshot(root) == before
     assert not (root / "derived").exists() and not (root / "audits").exists()
     assert all(len(frame) <= 100 for frame in shown)
@@ -211,3 +216,109 @@ def test_ohlcv_manual_approval_consumes_plan(local_notebook, monkeypatch):
     _run_all(notebook, ns)
     assert ns["ohlcv_plan"] is None and ns["ohlcv_report"] is None
     assert len(list((root/"audits"/"generation"/"ohlcv").iterdir())) == 1
+
+
+def _enable_mbpn(notebook, ns, *, depths=(5, 10), **scope):
+    ns["MBPN_ENABLE_PLANNING"] = True
+    ns["mbpn_config"] = dict(contracts=[CONTRACT], date=DAY, depths=list(depths),
+                             batch_size=2, **scope)
+    _run_cell(notebook, ns, "mbpn-plan")
+
+
+def test_mbpn_manual_approval_and_report(local_notebook, monkeypatch):
+    notebook, ns, root, shown = local_notebook
+    builder = importlib.import_module("DestinyResearch.data.derived.build_mbpn")
+    monkeypatch.setattr(builder, "_identity", lambda: GeneratorIdentity("1.0.0", "a"*40))
+    _run_all(notebook, ns)
+    before = _snapshot(root)
+    _enable_mbpn(notebook, ns)
+    approved = ns["mbpn_plan"]
+    assert approved.executable
+    assert approved.partitions["action"].to_pylist() == ["BUILD", "BUILD"]
+    assert _snapshot(root) == before
+    assert not (root / "audits").exists()
+
+    monkeypatch.setattr(builtins, "input", lambda prompt: "wrong")
+    with pytest.raises(ValueError, match="Confirmation"):
+        ns["run_approved_mbpn_plan"]()
+    assert ns["mbpn_plan"] is approved and ns["mbpn_report"] is None
+    assert _snapshot(root) == before
+    monkeypatch.setattr(builtins, "input", lambda prompt: approved.plan_id)
+    result = ns["run_approved_mbpn_plan"]()
+    assert result.status == "COMPLETED" and result.summary["published"] == 2
+    assert ns["mbpn_plan"] is None and ns["mbpn_report"] is result
+    assert dr.mbpn_partition_path(CONTRACT, DAY, 5, root).is_file()
+    assert dr.mbpn_partition_path(CONTRACT, DAY, 10, root).is_file()
+    assert not dr.mbpn_partition_path(CONTRACT, DAY, 1, root).exists()
+    assert not partition_path("mbp1", CONTRACT, DAY, root).exists()
+    _run_cell(notebook, ns, "mbpn-report")
+    assert result.summary in [obj for obj in shown if isinstance(obj, dict)]
+    assert result.report_dir.joinpath("summary.json").is_file()
+    with pytest.raises(RuntimeError, match="No executable MBP-N"):
+        ns["run_approved_mbpn_plan"]()
+
+    # A default Run All resets approvals and results without touching files.
+    before = _snapshot(root)
+    _run_all(notebook, ns)
+    assert ns["mbpn_plan"] is None and ns["mbpn_report"] is None
+    assert _snapshot(root) == before
+    assert not ns["MBPN_ENABLE_PLANNING"]
+    _enable_mbpn(notebook, ns, mode="stale")
+    assert ns["mbpn_plan"].partitions["action"].to_pylist() == ["SKIP", "SKIP"]
+
+
+def test_mbpn_replanning_failure_and_disable_invalidate_approval(local_notebook):
+    notebook, ns, root, _ = local_notebook
+    _run_all(notebook, ns)
+    _enable_mbpn(notebook, ns)
+    assert ns["mbpn_plan"].executable
+    ns["mbpn_config"]["depths"] = [2]
+    with pytest.raises(ValueError):
+        _run_cell(notebook, ns, "mbpn-plan")
+    assert ns["mbpn_plan"] is None and ns["mbpn_report"] is None
+    _enable_mbpn(notebook, ns)
+    ns["MBPN_ENABLE_PLANNING"] = False
+    _run_cell(notebook, ns, "mbpn-plan")
+    assert ns["mbpn_plan"] is None and ns["mbpn_report"] is None
+    assert not (root / "audits").exists()
+
+
+@pytest.mark.parametrize("kind", ["blocked", "empty", "verify"])
+def test_mbpn_nonexecutable_plan_never_prompts(local_notebook, monkeypatch, kind):
+    notebook, ns, root, _ = local_notebook
+    _run_all(notebook, ns)
+    ns["MBPN_ENABLE_PLANNING"] = True
+    if kind == "blocked":
+        ns["mbpn_config"] = dict(contracts=[CONTRACT], date="20251002", depths=[5])
+    elif kind == "empty":
+        ns["mbpn_config"] = dict(products=["NIY"], depths=[5])
+    else:
+        builder = importlib.import_module("DestinyResearch.data.derived.build_mbpn")
+        monkeypatch.setattr(builder, "_identity", lambda: GeneratorIdentity("1.0.0", "a"*40))
+        builder.build_mbpn_partition(CONTRACT, DAY, 5, data_root=root)
+        ns["mbpn_config"] = dict(contracts=[CONTRACT], date=DAY, depths=[5],
+                                 mode="stale", verification="quick")
+    _run_cell(notebook, ns, "mbpn-plan")
+    assert not ns["mbpn_plan"].executable
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Nonexecutable MBP-N plan must not prompt or execute")
+    monkeypatch.setattr(builtins, "input", forbidden)
+    monkeypatch.setattr(dr, "execute_mbpn_plan", forbidden)
+    with pytest.raises(RuntimeError, match="No executable MBP-N"):
+        ns["run_approved_mbpn_plan"]()
+    assert not (root / "audits").exists()
+
+
+def test_mbpn_executor_refusal_consumes_plan(local_notebook, monkeypatch):
+    notebook, ns, root, _ = local_notebook
+    _run_all(notebook, ns)
+    _enable_mbpn(notebook, ns)
+    approved = ns["mbpn_plan"]
+    monkeypatch.setattr(builtins, "input", lambda prompt: approved.plan_id)
+    def refuse(*args, **kwargs):
+        raise RuntimeError("injected MBP-N executor refusal")
+    monkeypatch.setattr(dr, "execute_mbpn_plan", refuse)
+    with pytest.raises(RuntimeError, match="executor refusal"):
+        ns["run_approved_mbpn_plan"]()
+    assert ns["mbpn_plan"] is None and ns["mbpn_report"] is None
+    assert not (root / "reconstructed").exists()

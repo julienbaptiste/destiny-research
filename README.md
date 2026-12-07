@@ -185,7 +185,7 @@ of failure or success. No fsync/power-loss guarantee; the journal is not
 transactional with tape publication. See
 [execution and report conventions](docs/trades_only_execution.md).
 
-## Data Management V2 — operator notebook
+## Data Management V4 — operator notebook
 
 The tracked template is `notebooks/data_management.ipynb`. From the
 repository root, create a local working copy without overwriting existing
@@ -206,11 +206,13 @@ the new template explicitly; `cp -n` never updates an existing copy.
 
 Run All on the shipped template/local copy is read-only. It inventories
 storage, observed physical product/contract coverage, MBO/MBP-1 and
-MBO/Trades parity, footer/schema/path errors, rejected sidecars, temporary
+MBO/Trades parity, MBP-N coverage by depth, OHLCV coverage by interval,
+footer/schema/path errors, rejected sidecars, temporary
 files and legacy coverage. It then prepares an explicit Trades Only plan
 (default all products, missing mode, quick verification). Quick inspection
 reads metadata only; full verification may stream event rows without
-writing. Matching keys are not freshness or acquisition-completeness claims.
+writing. OHLCV and MBP-N planning are opt-in and disabled by default.
+Matching keys are not freshness or acquisition-completeness claims.
 Previews are bounded to 100 metadata rows by default.
 
 To change the scope, edit section 7 and rerun sections 7–8. Inspect the
@@ -231,8 +233,20 @@ rerun; remove it when finished to preserve the read-only Run All workflow.
 
 The package API enforces Git provenance and snapshot checks. The notebook
 does not bypass them. The copy is not a security sandbox; do not keep
-permanent confirmation strings or bypass the approval prompt. No ingestion,
-OHLCV or MBP-N generation is added by V2.
+permanent confirmation strings or bypass the approval prompt. No ingestion
+or normalization is invoked by this notebook.
+
+OHLCV sections 11–14 use explicit UTC bar dates and intervals. MBP-N
+sections 15–18 use physical provider dates and explicit depths (1, 5, 10).
+Enable only the relevant planning flag and inspect the plan; use
+`run_approved_ohlcv_plan()` or `run_approved_mbpn_plan()` manually in the
+ignored local copy after qualification-scope approval. MBP-N defaults to a
+small example scope, not the full corpus. Missing unrequested depth is normal.
+Full MBP-N freshness performs an exact bounded replay, not an independent
+LOB oracle. Legacy MBP-1 stays separate. Audits are under
+`audits/generation/mbpn/<run_id>/`; source work counters repeat by depth.
+No mandatory historical MBP-N generation; RD.2.C real canaries must qualify
+correctness and performance before wider on-demand materialization.
 
 See [local qualification](docs/trades_only_qualification.md) and
 [execution/report conventions](docs/trades_only_execution.md).
