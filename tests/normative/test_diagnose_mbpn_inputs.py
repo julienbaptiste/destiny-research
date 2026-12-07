@@ -54,6 +54,7 @@ def test_order_identity_and_shadow_anomalies(tmp_path):
     assert f["cancel_zero_price"] == 3
     assert f["cancel_zero_price_nonzero_order"] == 1
     assert f["cancel_zero_price_at_zero_order"] == 1
+    assert f["cancel_zero_price_unknown_order"] == 1
     assert f["cancel_nonzero_price_mismatch"] == 1
     assert f["duplicate_active_add"] == f["cancel_size_overrun"] == 1
     assert f["cancel_unknown_order"] == f["modify_unknown_order"] == 1
@@ -126,3 +127,13 @@ def test_invalid_scope(tmp_path):
         diagnose(tmp_path, [(CONTRACT, DAY), (CONTRACT, "20251001")])
     with pytest.raises(ValueError):
         diagnose(tmp_path, [(CONTRACT, DAY)], batch_size=0)
+
+def test_wrong_partition_identity_is_not_silently_accepted(tmp_path):
+    path = write_mbo(tmp_path, [event(Action.ADD)])
+    table = pq.read_table(path, partitioning=None)
+    i = table.schema.get_field_index("contract")
+    wrong = pa.array(["ESH26"], type=NORMALIZED_MBO_SCHEMA.field("contract").type)
+    pq.write_table(table.set_column(i, NORMALIZED_MBO_SCHEMA.field("contract"), wrong), path)
+    result = diagnose(tmp_path, [(CONTRACT, DAY)])
+    assert result["status"] == "INCOMPLETE"
+    assert "Partition identity mismatch" in result["errors"][0]["error"]
