@@ -40,13 +40,16 @@ FLAG_NAMES = ("F_LAST", "F_TOB", "F_MBP", "F_SNAPSHOT", "F_MAYBE_BAD_BOOK",
               "F_BAD_TS_RECV", "F_PUBLISHER_SPECIFIC")
 FINDINGS = (
     "duplicate_active_add", "cancel_zero_price", "cancel_zero_price_nonzero_order",
-    "cancel_zero_price_at_zero_order", "cancel_nonzero_price_mismatch",
+    "cancel_zero_price_at_zero_order", "cancel_zero_price_unknown_order",
+    "cancel_nonzero_price_mismatch",
     "cancel_unknown_order", "cancel_size_overrun", "modify_unknown_order",
     "invalid_resting_side", "mixed_book_group", "mixed_snapshot_group",
     "unterminated_physical_group", "unterminated_book_groups",
     "tob_non_add_control", "validation_anomaly",
 )
 MAX_EXAMPLES = 5
+LAST, TOB, SNAPSHOT = map(int, (Flags.F_LAST, Flags.F_TOB, Flags.F_SNAPSHOT))
+ANOMALY = int(NormFlags.N_VALIDATION_ANOMALY)
 
 
 def _stat_key(st):
@@ -64,8 +67,9 @@ def scan_partition(root, contract, day, *, batch_size=100_000):
     product = product_from_contract(contract)
     venue = product_config(product)["exchange"]
     counts = Counter(dict.fromkeys(FINDINGS, 0))
-    actions, flags_count, norm_count = Counter(), Counter(), Counter()
+    actions, raw_flags, raw_norm = Counter(), Counter(), Counter()
     flagged_actions = {name: Counter() for name in FLAG_NAMES}
+    flags_count, norm_count = Counter(), Counter()
     books, active = Counter(), defaultdict(dict)
     group_keys, pending_books = set(), set()
     group_snapshot, group_live = False, False
@@ -106,14 +110,11 @@ def scan_partition(root, contract, day, *, batch_size=100_000):
                 book = (iid, pid)
                 books[book] += 1
                 actions[action] += 1
-                for name in FLAG_NAMES:
-                    if flags & int(getattr(Flags, name)):
-                        flags_count[name] += 1
-                        flagged_actions[name][action] += 1
-                for flag in NormFlags:
-                    if norm & int(flag):
-                        norm_count[flag.name] += 1
-                if norm & int(NormFlags.N_VALIDATION_ANOMALY):
+                # Aggregate raw combinations in the hot loop; decode bits once
+                # per observed combination after scanning the partition.
+                raw_flags[flags, action] += 1
+                raw_norm[norm] += 1
+                if norm & ANOMALY:
                     finding("validation_anomaly", index, book, action=action)
 
                 # Track both the legacy contiguous group and per-book pending
@@ -121,10 +122,10 @@ def scan_partition(root, contract, day, *, batch_size=100_000):
                 group_keys.add(book)
                 pending_books.add(book)
                 group_rows += 1
-                snapshot = bool(flags & int(Flags.F_SNAPSHOT))
+                snapshot = bool(flags & SNAPSHOT)
                 group_snapshot |= snapshot
                 group_live |= not snapshot
-                if flags & int(Flags.F_LAST):
+                if flags & LAST:
                     counts["terminal_rows"] += 1
                     if len(group_keys) > 1:
                         finding("mixed_book_group", index, book, books=len(group_keys))
@@ -140,7 +141,7 @@ def scan_partition(root, contract, day, *, batch_size=100_000):
                 orders = active[book]
                 old_count = len(orders)
                 key = (oid, side)
-                tob = bool(flags & int(Flags.F_TOB))
+                tob = bool(flags & TOB)
                 if action == Action.CLEAR:
                     orders.clear()
                 elif side not in Side.ORDER_SIDES:
@@ -167,6 +168,9 @@ def scan_partition(root, contract, day, *, batch_size=100_000):
                     previous = orders.get(key)
                     if previous is None:
                         finding("cancel_unknown_order", index, book, order_id=oid, side=side)
+                        if price == 0:
+                            finding("cancel_zero_price_unknown_order", index, book,
+                                    order_id=oid, side=side)
                     else:
                         resting_price, resting_size = previous
                         if price == 0:
@@ -192,6 +196,15 @@ def scan_partition(root, contract, day, *, batch_size=100_000):
             raise RuntimeError(f"Footer row count mismatch: {rows} != {expected_rows}")
         if _stat_key(os.fstat(source.fileno())) != before or _stat_key(path.stat()) != before:
             raise RuntimeError("Source changed during scan")
+    for (bits, action), count in raw_flags.items():
+        for name in FLAG_NAMES:
+            if bits & int(getattr(Flags, name)):
+                flags_count[name] += count
+                flagged_actions[name][action] += count
+    for bits, count in raw_norm.items():
+        for flag in NormFlags:
+            if bits & int(flag):
+                norm_count[flag.name] += count
     if group_rows:
         counts["unterminated_physical_group"] = 1
     counts["unterminated_book_groups"] = len(pending_books)
