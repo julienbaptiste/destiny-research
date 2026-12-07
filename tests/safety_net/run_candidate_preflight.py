@@ -107,6 +107,7 @@ def main() -> int:
                 "tests/normative/test_diagnose_mbpn_inputs.py",
                 "tests/normative/test_mbpn_core.py",
                 "tests/normative/test_mbpn_freshness.py",
+                "tests/normative/test_mbpn_operations.py",
                 "tests/normative/test_sessions.py",
                 "tests/normative/test_calendars.py",
                 "tests/normative/test_research_api.py",

@@ -41,14 +41,14 @@ def windows(product: str) -> list[str]:
 
 
 def contracts(product: str, *, dataset: Dataset = "mbo", date: DateLike | None = None,
-              data_root: RootLike = None, interval: IntervalLike | None = None) -> list[str]:
+              data_root: RootLike = None, interval: IntervalLike | None = None, depth: int | None = None) -> list[str]:
     """List contracts with at least one matching physical Parquet partition.
 
     Parameters
     ----------
     product : str
         Registered product ticker, for example "ES".
-    dataset : {"mbo", "mbp1", "trades", "ohlcv"}, default "mbo"
+    dataset : {"mbo", "mbp1", "trades", "ohlcv", "mbpn"}, default "mbo"
         Dataset to discover.
     date : str or datetime.date, optional
         Restrict to a physical partition date.
@@ -67,7 +67,7 @@ def contracts(product: str, *, dataset: Dataset = "mbo", date: DateLike | None =
     >>> contracts("ES", date="2025-10-01")
     """
     day = parse_date(date) if date is not None else None
-    base = product_dir(dataset, product, data_root, interval=interval)
+    base = product_dir(dataset, product, data_root, interval=interval, depth=depth)
     found = []
     for directory in base.glob("contract=*"):
         contract = directory.name.removeprefix("contract=")
@@ -75,22 +75,22 @@ def contracts(product: str, *, dataset: Dataset = "mbo", date: DateLike | None =
             continue
         if product_from_contract(contract) != product:
             raise ValueError(f"Contract/product path mismatch: {directory}")
-        exists = (partition_path(dataset, contract, day, data_root, interval=interval).is_file() if day is not None
-                  else bool(partition_files(dataset, contract, data_root, interval=interval)))
+        exists = (partition_path(dataset, contract, day, data_root, interval=interval, depth=depth).is_file() if day is not None
+                  else bool(partition_files(dataset, contract, data_root, interval=interval, depth=depth)))
         if exists:
             found.append(contract)
     return sorted(found)
 
 
 def dates(instrument: str, *, dataset: Dataset = "mbo", data_root: RootLike = None,
-          interval: IntervalLike | None = None) -> list[str]:
+          interval: IntervalLike | None = None, depth: int | None = None) -> list[str]:
     """List physical partition dates for a product or explicit contract.
 
     Parameters
     ----------
     instrument : str
         Product ticker or canonical contract.
-    dataset : {"mbo", "mbp1", "trades", "ohlcv"}, default "mbo"
+    dataset : {"mbo", "mbp1", "trades", "ohlcv", "mbpn"}, default "mbo"
         Dataset to discover.
     interval : str or int or BarInterval, optional
         Required for OHLCV; forbidden for other datasets. OHLCV dates are UTC.
@@ -106,8 +106,10 @@ def dates(instrument: str, *, dataset: Dataset = "mbo", data_root: RootLike = No
     --------
     >>> dates("ESZ25")
     """
-    symbols = contracts(instrument, dataset=dataset, data_root=data_root, interval=interval) if instrument in MARKET_CONFIG else [instrument]
-    return sorted({day.isoformat() for c in symbols for day, _ in partition_files(dataset, c, data_root, interval=interval)})
+    from .paths import _layout_spec
+    _layout_spec(dataset, interval, depth)
+    symbols = contracts(instrument, dataset=dataset, data_root=data_root, interval=interval, depth=depth) if instrument in MARKET_CONFIG else [instrument]
+    return sorted({day.isoformat() for c in symbols for day, _ in partition_files(dataset, c, data_root, interval=interval, depth=depth)})
 
 
 def _materialized_intervals(data_root: RootLike = None) -> tuple[str, ...]:

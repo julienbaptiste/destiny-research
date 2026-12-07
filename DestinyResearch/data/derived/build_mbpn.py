@@ -27,6 +27,9 @@ from DestinyResearch.data.common.lineage import (
     fingerprint_source, resolve_git_identity,
 )
 from DestinyResearch.data.paths import mbpn_partition_path, parse_date, partition_path
+from DestinyResearch.data.derived.build_trades import (
+    BuildPreconditionError, BuildPreconditions, _peak_rss_bytes,
+)
 from DestinyResearch.data.derived.mbpn_core import (
     SCHEMA_VERSION, CONTRACT_VERSION, GENERATOR_VERSION,
     ReplayStats, check_depth, iter_mbpn_batches, mbpn_schema,
@@ -45,6 +48,8 @@ class MBPNBuildResult:
     output_size_bytes: int
     quality_counters: dict[str, int]
     elapsed_seconds: float
+    source_size_bytes: int
+    peak_rss_bytes: int | None
 
 
 def _identity():
@@ -184,7 +189,8 @@ def validate_staged_mbpn(source, path, *, depth, metadata, stats, batch_size):
 
 
 def build_mbpn_partition(contract, date, depth, *, data_root=None, overwrite=False,
-                         read_batch_size=100_000, write_batch_size=20_000):
+                         read_batch_size=100_000, write_batch_size=20_000,
+                         _expected: BuildPreconditions | None = None, _generator=None):
     """Internal explicit one-key builder; no discovery, CLI or automatic generation."""
     check_depth(depth)
     if type(overwrite) is not bool:
@@ -198,11 +204,24 @@ def build_mbpn_partition(contract, date, depth, *, data_root=None, overwrite=Fal
     destination = mbpn_partition_path(contract, day, depth, root)
     check_partition_path(root, source_path, allow_missing=False)
     check_destination(root, destination, overwrite=overwrite)
+    if _expected is not None:
+        if overwrite != (_expected.destination is not None):
+            raise BuildPreconditionError("Overwrite differs from approved plan")
+        _expected.check(root, source_path, destination)
     generator = _identity()
+    if _generator is not None and generator != _generator:
+        raise BuildPreconditionError("Generator context changed")
     stats = ReplayStats()
     with ExitStack() as staging:
         with source_path.open("rb") as handle:
             fingerprint = fingerprint_source(source_path, handle, data_root=root)
+            if _expected is not None:
+                if fingerprint.stat != _expected.source or (
+                    _expected.source_sha256 is not None and
+                    fingerprint.sha256 != _expected.source_sha256
+                ):
+                    raise BuildPreconditionError("Source revision differs from approved plan")
+                _expected.check(root, source_path, destination)
             with close_preserving_error(pq.ParquetFile(handle, page_checksum_verification=True)) as source:
                 temporary = staging.enter_context(staged_file(root, destination, overwrite=overwrite))
                 with close_preserving_error(pq.ParquetWriter(
@@ -225,6 +244,8 @@ def build_mbpn_partition(contract, date, depth, *, data_root=None, overwrite=Fal
         result = MBPNBuildResult(
             source_path, destination, depth, stats.source_rows, stats.snapshots,
             fingerprint.sha256, temporary.stat().st_size, stats.counters(),
-            time.perf_counter() - started)
+            time.perf_counter() - started, fingerprint.stat.size_bytes, _peak_rss_bytes())
+        if _expected is not None:
+            _expected.check(root, source_path, destination)
         publish_staged(root, temporary, destination, overwrite=overwrite)
         return result

@@ -22,13 +22,13 @@ def scan(
     start_ns: int | None = None, end_ns: int | None = None,
     window: str | None = None, columns: Sequence[str] | None = None,
     batch_size: int = 100_000, data_root: RootLike = None,
-    interval: IntervalLike | None = None,
+    interval: IntervalLike | None = None, depth: int | None = None,
 ) -> pa.RecordBatchReader:
     """Stream selected Parquet rows using projection and predicate pushdown.
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1", "trades", "ohlcv"}
+    dataset : {"mbo", "mbp1", "trades", "ohlcv", "mbpn"}
         Implemented data product (see datasets()).
     contract : str
         Explicit canonical contract; no automatic roll or front selection.
@@ -57,6 +57,8 @@ def scan(
         Override the configured data root.
     interval : str or int or BarInterval, optional
         Required for OHLCV; forbidden for event datasets. Aliases canonicalize.
+    depth : int, optional
+        Required for MBP-N (1, 5, 10); no legacy fallback. Other datasets reject it.
 
     Returns
     -------
@@ -82,7 +84,7 @@ def scan(
     ...     for batch in reader:
     ...         print(batch.num_rows)
     """
-    spec = _layout_spec(dataset, interval)
+    spec = _layout_spec(dataset, interval, depth)
     product = product_from_contract(contract)
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch_size must be a positive integer")
@@ -96,10 +98,10 @@ def scan(
         raise ValueError("A Research window requires explicit partition dates")
     if date is not None:
         day = parse_date(date)
-        path = partition_path(dataset, contract, day, data_root, interval=interval)
+        path = partition_path(dataset, contract, day, data_root, interval=interval, depth=depth)
         selected = [(day, path)] if path.is_file() else []
     else:
-        selected = partition_files(dataset, contract, data_root, interval=interval)
+        selected = partition_files(dataset, contract, data_root, interval=interval, depth=depth)
         if start is not None:
             lo, hi = parse_date(start), parse_date(end)
             if lo > hi:
@@ -116,13 +118,17 @@ def scan(
         predicate = window_filter if predicate is None else predicate & window_filter
     # Inspect only footers: reject schema drift instead of silently coercing.
     paths = [str(p) for _, p in selected]
-    if dataset in ("trades", "ohlcv"):
+    if dataset in ("trades", "ohlcv", "mbpn"):
         # Check even single-file reads against the canonical schema. Never
         # attach one partition's lineage metadata to a multi-file result.
-        schema = TRADES_SCHEMA if dataset == "trades" else OHLCV_SCHEMA
+        if dataset == "mbpn":
+            from .derived.mbpn_core import mbpn_schema
+            schema = mbpn_schema(depth)
+        else:
+            schema = TRADES_SCHEMA if dataset == "trades" else OHLCV_SCHEMA
         for path in paths:
             if not schema.equals(pq.read_schema(path), check_metadata=False):
-                name = "Trades Only" if dataset == "trades" else "OHLCV"
+                name = {"trades": "Trades Only", "ohlcv": "OHLCV", "mbpn": "MBP-N"}[dataset]
                 raise ValueError(f"Inconsistent {name} Arrow schema: {path}")
     else:
         schema = pq.read_schema(paths[0])
@@ -152,13 +158,13 @@ def read(
     start_ns: int | None = None, end_ns: int | None = None,
     window: str | None = None, columns: Sequence[str] | None = None,
     batch_size: int = 100_000, data_root: RootLike = None,
-    interval: IntervalLike | None = None,
+    interval: IntervalLike | None = None, depth: int | None = None,
 ) -> pa.Table:
     """Materialize selected market data as an Arrow table.
 
     Parameters
     ----------
-    dataset : {"mbo", "mbp1", "trades", "ohlcv"}
+    dataset : {"mbo", "mbp1", "trades", "ohlcv", "mbpn"}
         Implemented data product (see datasets()).
     contract : str
         Explicit canonical contract; no automatic roll or front selection.
@@ -187,6 +193,8 @@ def read(
         Override the configured data root.
     interval : str or int or BarInterval, optional
         Required for OHLCV; forbidden for event datasets. Aliases canonicalize.
+    depth : int, optional
+        Required for MBP-N (1, 5, 10); no legacy fallback. Other datasets reject it.
 
     Returns
     -------
@@ -203,5 +211,5 @@ def read(
     """
     with scan(dataset, contract, date=date, start=start, end=end, start_ns=start_ns,
               end_ns=end_ns, window=window, columns=columns, batch_size=batch_size,
-              data_root=data_root, interval=interval) as reader:
+              data_root=data_root, interval=interval, depth=depth) as reader:
         return reader.read_all()
