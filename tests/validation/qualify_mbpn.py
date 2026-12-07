@@ -384,6 +384,7 @@ def qualify(root, partitions, *, generate=False, batch_size=20_000, sample_width
         require(root.is_dir(), "Invalid data root")
         report["data_root"] = str(root)
         report["disk_free_before_bytes"] = shutil.disk_usage(root).free
+        progress(f"Data root: {root}; free GiB={report['disk_free_before_bytes']/2**30:.2f}")
         git = identity or (lambda: resolve_git_identity(REPO, version=GENERATOR_VERSION))
         generator = git()
         report["generator"] = asdict(generator)
@@ -411,6 +412,8 @@ def qualify(root, partitions, *, generate=False, batch_size=20_000, sample_width
                     all((r["action"], r["freshness"]) in
                         (("BUILD", "MISSING"), ("SKIP", "UP_TO_DATE")) for r in rows),
                     f"Only BUILD or verified SKIP permitted: {contract} {day}")
+            progress(f"  {contract} {day}: " + ", ".join(
+                f"N={r['depth']} {r['action']}/{r['freshness']}" for r in rows))
             plans.append(plan)
         if generate:
             token = _digest(dict(root=str(root), plans=[p.plan_id for p in plans],
@@ -436,6 +439,7 @@ def qualify(root, partitions, *, generate=False, batch_size=20_000, sample_width
                         f"Generation failed: {contract} {day}")
             row, fps = qualify_partition(root, contract, day, batch_size=batch_size,
                                          sample_width=sample_width, goldens=goldens)
+            row["status"] = "PARITY_ORACLE_PASS"
             report["qualification"].append(row)
             # Full repeat plan: exact replay of all depths must produce SKIP.
             t0 = time.perf_counter()
@@ -453,17 +457,37 @@ def qualify(root, partitions, *, generate=False, batch_size=20_000, sample_width
             for n in DEPTHS:
                 assert_source_path_unchanged(dr.mbpn_partition_path(contract, day, n, root), fps[n])
             require(git() == generator, "Git identity changed during qualification")
+            row["status"] = "PASS"
             progress(f"PASS {contract} {day}: {row['snapshots']:,} snapshots; "
                      f"{row['oracle']['checked']} independent samples")
         for path, observed in anchors.items():
             require(_stat(root, path) == observed, f"Reference changed: {path}")
+        require(sum(len(r["goldens"]) for r in report["qualification"]) ==
+                sum((c, d, kind) in goldens for c, d in partitions for kind in ("mbo", "mbp1")),
+                "Corrected golden coverage mismatch")
         report["disk_free_after_bytes"] = shutil.disk_usage(root).free
         report["status"] = "PASS"
     except KeyboardInterrupt:
         report.update(status="INTERRUPTED", error="Operator interrupted; inspect generation audits")
     except Exception as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
-    rows = report["qualification"]
+    rows = [r for r in report["qualification"] if r["status"] == "PASS"]
+    report["build_metrics_by_depth"] = {}
+    for depth in DEPTHS:
+        built = [r for run in report["runs"] for r in run["partitions"]
+                 if r["depth"] == depth and r["outcome"] == "PUBLISHED"
+                 and r.get("build_elapsed_seconds") is not None]
+        metrics = {k: sum(r[k] for r in built) for k in (
+            "source_rows", "snapshots", "output_size_bytes", "build_elapsed_seconds")}
+        seconds = metrics["build_elapsed_seconds"]
+        metrics.update(published=len(built),
+                       source_events_per_second=metrics["source_rows"]/seconds if seconds else None,
+                       snapshots_per_second=metrics["snapshots"]/seconds if seconds else None,
+                       bytes_per_snapshot=metrics["output_size_bytes"]/metrics["snapshots"]
+                       if metrics["snapshots"] else None,
+                       peak_rss_bytes=max((r["peak_rss_bytes"] for r in built
+                                           if r["peak_rss_bytes"] is not None), default=None))
+        report["build_metrics_by_depth"][str(depth)] = metrics
     report.update(qualified_partitions=len(rows), source_rows=sum(r["source_rows"] for r in rows),
                   snapshots_per_depth=sum(r["snapshots"] for r in rows),
                   oracle_samples=sum(r["oracle"]["checked"] for r in rows),
