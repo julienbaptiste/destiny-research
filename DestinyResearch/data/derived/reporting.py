@@ -70,7 +70,7 @@ class AuditJournal:
                  dataset: str = "trades", schema_version: str = TRADES_SCHEMA_VERSION,
                  contract_version: str = TRADES_CONTRACT_VERSION,
                  extra_metadata: dict | None = None):
-        if dataset not in ("trades", "ohlcv"):
+        if dataset not in ("trades", "ohlcv", "mbpn"):
             raise ValueError("Unsupported generation audit dataset")
         self.root = plan.data_root
         self.directory = self.root / "audits" / "generation" / dataset / run_id
